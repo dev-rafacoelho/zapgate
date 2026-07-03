@@ -12,7 +12,9 @@ import (
 	"github.com/zapprobr/zapgate/internal/model"
 )
 
-var retrySchedule = []time.Duration{time.Second, 5 * time.Second, 25 * time.Second}
+// retryWaits are the sleeps between delivery attempts. len(retryWaits)+1
+// attempts are made in total (the wait at index i happens before attempt i+1).
+var retryWaits = []time.Duration{time.Second, 5 * time.Second}
 
 type job struct {
 	url string
@@ -81,9 +83,10 @@ func (d *Dispatcher) deliver(instance string, j job) {
 		slog.Error("webhook marshal failed", "instance", instance, "err", err)
 		return
 	}
-	for attempt := 0; attempt < len(retrySchedule); attempt++ {
+	maxAttempts := len(retryWaits) + 1
+	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if attempt > 0 {
-			d.sleep(retrySchedule[attempt-1])
+			d.sleep(retryWaits[attempt-1])
 		}
 		req, err := http.NewRequest("POST", j.url, bytes.NewReader(body))
 		if err != nil {

@@ -124,6 +124,44 @@ func TestMalformedURLDroppedWithoutPanic(t *testing.T) {
 	d.Shutdown(ctx)
 }
 
+// TestPerInstanceOrdering verifies that events enqueued for the same
+// instance are delivered to the webhook in the order they were enqueued,
+// since each instance is served by a single dedicated worker goroutine.
+func TestPerInstanceOrdering(t *testing.T) {
+	var mu sync.Mutex
+	var received []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var e model.Event
+		_ = json.NewDecoder(r.Body).Decode(&e)
+		mu.Lock()
+		received = append(received, e.Event)
+		mu.Unlock()
+		w.WriteHeader(200)
+	}))
+	defer ts.Close()
+
+	d := New("k", WithSleep(func(time.Duration) {}))
+	d.Enqueue("a", ts.URL, model.Event{Event: "e1", Instance: "a"})
+	d.Enqueue("a", ts.URL, model.Event{Event: "e2", Instance: "a"})
+	d.Enqueue("a", ts.URL, model.Event{Event: "e3", Instance: "a"})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	d.Shutdown(ctx)
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"e1", "e2", "e3"}
+	if len(received) != len(want) {
+		t.Fatalf("got %v, want %v", received, want)
+	}
+	for i := range want {
+		if received[i] != want[i] {
+			t.Fatalf("order mismatch: got %v, want %v", received, want)
+		}
+	}
+}
+
 // TestShutdownTwiceDoesNotPanic verifies that Shutdown is idempotent.
 // Calling Shutdown twice sequentially and concurrently must not panic.
 func TestShutdownTwiceDoesNotPanic(t *testing.T) {
