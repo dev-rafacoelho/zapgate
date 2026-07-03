@@ -3,6 +3,7 @@ package wa
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -651,6 +652,79 @@ func (m *Manager) Media(ctx context.Context, name, messageID string) ([]byte, st
 		return nil, "", "", fmt.Errorf("download: %w", err)
 	}
 	return data, mk.MimeType, mk.FileName, nil
+}
+
+// --- lookups ---
+
+// ProfilePicture returns the current profile picture URL/ID for jid. Returns
+// model.ErrNotFound if the user or group has no profile picture set.
+func (m *Manager) ProfilePicture(ctx context.Context, name, jid string) (model.ProfilePicture, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return model.ProfilePicture{}, err
+	}
+	target, err := ToJID(jid)
+	if err != nil {
+		return model.ProfilePicture{}, err
+	}
+	info, err := client.GetProfilePictureInfo(ctx, target, nil)
+	if err != nil {
+		if errors.Is(err, whatsmeow.ErrProfilePictureNotSet) {
+			return model.ProfilePicture{}, model.ErrNotFound
+		}
+		return model.ProfilePicture{}, err
+	}
+	if info == nil {
+		return model.ProfilePicture{}, model.ErrNotFound
+	}
+	return model.ProfilePicture{URL: info.URL, ID: info.ID}, nil
+}
+
+// Contacts returns every contact cached in the local whatsmeow store for this
+// instance (built up from history sync and app state sync over time).
+func (m *Manager) Contacts(ctx context.Context, name string) ([]model.Contact, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return nil, err
+	}
+	all, err := client.Store.Contacts.GetAllContacts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.Contact, 0, len(all))
+	for jid, info := range all {
+		out = append(out, model.Contact{
+			JID:          jid.String(),
+			FullName:     info.FullName,
+			PushName:     info.PushName,
+			BusinessName: info.BusinessName,
+		})
+	}
+	return out, nil
+}
+
+// CheckNumber checks whether a phone number is registered on WhatsApp,
+// returning the canonical JID to use for sending when it exists. This is the
+// recommended way to resolve Brazilian numbers' 9th digit ambiguity before
+// sending.
+func (m *Manager) CheckNumber(ctx context.Context, name, number string) (model.NumberCheck, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return model.NumberCheck{}, err
+	}
+	results, err := client.IsOnWhatsApp(ctx, []string{number})
+	if err != nil {
+		return model.NumberCheck{}, err
+	}
+	if len(results) == 0 {
+		return model.NumberCheck{Query: number}, nil
+	}
+	r := results[0]
+	out := model.NumberCheck{Query: r.Query, Exists: r.IsIn}
+	if r.IsIn {
+		out.JID = r.JID.String()
+	}
+	return out, nil
 }
 
 // --- ops ---

@@ -21,6 +21,22 @@ func TestEventJSONShape(t *testing.T) {
 	}
 }
 
+func TestContactJSONShape(t *testing.T) {
+	c := Contact{JID: "5511999999999@s.whatsapp.net", FullName: "Jane Doe"}
+	b, _ := json.Marshal(c)
+	s := string(b)
+	for _, want := range []string{`"jid":"5511999999999@s.whatsapp.net"`, `"fullName":"Jane Doe"`} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %s in %s", want, s)
+		}
+	}
+	for _, absent := range []string{`"pushName"`, `"businessName"`} {
+		if strings.Contains(s, absent) {
+			t.Fatalf("empty %s must be omitted: %s", absent, s)
+		}
+	}
+}
+
 func TestStatusConstantValues(t *testing.T) {
 	tests := []struct {
 		name string

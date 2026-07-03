@@ -136,6 +136,35 @@ curl -s http://localhost:8080/instances/cliente-abc/messages/ABCD1234/media \
   -H "X-Api-Key: $API_KEY" -o media-baixada.bin
 ```
 
+### `GET /instances/{name}/contacts/{jid}/picture`
+Retorna a URL da foto de perfil (usuário ou grupo). 404 (`not_found`) se não houver foto configurada.
+
+```bash
+curl -s http://localhost:8080/instances/cliente-abc/contacts/5511999999999@s.whatsapp.net/picture \
+  -H "X-Api-Key: $API_KEY"
+# {"url":"https://pps.whatsapp.net/...","id":"1234567890"}
+```
+
+### `GET /instances/{name}/contacts`
+Lista os contatos conhecidos localmente pela sessão (populados por sincronização de histórico/app state — não é um "puxar agenda" ativo). Retorna sempre um array, mesmo vazio.
+
+```bash
+curl -s http://localhost:8080/instances/cliente-abc/contacts -H "X-Api-Key: $API_KEY"
+# [{"jid":"5511999999999@s.whatsapp.net","fullName":"Jane Doe","pushName":"Jane"}]
+```
+
+### `GET /instances/{name}/check/{number}`
+Verifica se um número está registrado no WhatsApp e retorna o JID canônico a ser usado no envio.
+
+**Use esta rota antes de enviar para números brasileiros**: o 9º dígito móvel (o `9` extra depois do DDD) é uma fonte recorrente de erro — o mesmo número pode existir com ou sem esse dígito dependendo de como foi cadastrado na base do cliente. Em vez de adivinhar, resolva o JID correto chamando `check/{number}` primeiro e use o `jid` retornado como `to` nas rotas de envio.
+
+```bash
+curl -s http://localhost:8080/instances/cliente-abc/check/66997249228 -H "X-Api-Key: $API_KEY"
+# {"query":"66997249228","exists":true,"jid":"66997249228@s.whatsapp.net"}
+```
+
+Se `exists` for `false`, `jid` vem vazio — não tente enviar para esse número.
+
 ## Webhooks (gateway → backend ZapPro)
 
 O gateway faz `POST` na `webhookUrl` cadastrada da instância, com o header `X-Api-Key` (para o backend validar a origem) e um envelope único:

@@ -98,6 +98,28 @@ type MediaKeys struct {
 	FileName      string
 }
 
+// Contact is a single entry from a WhatsApp account's cached contact list.
+type Contact struct {
+	JID          string `json:"jid"`
+	FullName     string `json:"fullName,omitempty"`
+	PushName     string `json:"pushName,omitempty"`
+	BusinessName string `json:"businessName,omitempty"`
+}
+
+// NumberCheck is the result of checking whether a phone number is registered
+// on WhatsApp. JID is only populated when Exists is true.
+type NumberCheck struct {
+	Query  string `json:"query"`
+	Exists bool   `json:"exists"`
+	JID    string `json:"jid,omitempty"`
+}
+
+// ProfilePicture describes the current profile picture of a WhatsApp user or group.
+type ProfilePicture struct {
+	URL string `json:"url"`
+	ID  string `json:"id,omitempty"`
+}
+
 var (
 	// ErrNotFound indicates the requested instance or resource does not exist.
 	ErrNotFound = errors.New("not found")

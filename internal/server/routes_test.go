@@ -110,6 +110,21 @@ func (f *fakeManager) MarkRead(_ context.Context, name, to string, messageIds []
 	}
 	return nil
 }
+func (f *fakeManager) ProfilePicture(_ context.Context, name, jid string) (model.ProfilePicture, error) {
+	if jid == "nopic" {
+		return model.ProfilePicture{}, model.ErrNotFound
+	}
+	return model.ProfilePicture{URL: "https://example.com/pic.jpg", ID: "PIC1"}, nil
+}
+func (f *fakeManager) Contacts(_ context.Context, name string) ([]model.Contact, error) {
+	return []model.Contact{{JID: "5511999999999@s.whatsapp.net", FullName: "Jane Doe"}}, nil
+}
+func (f *fakeManager) CheckNumber(_ context.Context, name, number string) (model.NumberCheck, error) {
+	if number == "000" {
+		return model.NumberCheck{Query: number, Exists: false}, nil
+	}
+	return model.NumberCheck{Query: number, Exists: true, JID: number + "@s.whatsapp.net"}, nil
+}
 
 func newTestServer() (*fakeManager, *httptest.Server) {
 	fm := &fakeManager{instances: map[string]model.Instance{}}
@@ -510,6 +525,51 @@ func TestMarkReadRoute(t *testing.T) {
 	rec, body = do(t, ts, "POST", "/instances/a/messages/read", "secret", map[string]string{"to": "5511999999999"})
 	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
 		t.Fatalf("want 422 invalid_body for missing messageIds, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestProfilePictureRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "GET", "/instances/a/contacts/5511999999999@s.whatsapp.net/picture", "secret", nil)
+	if rec.Code != 200 || body["url"] != "https://example.com/pic.jpg" || body["id"] != "PIC1" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "GET", "/instances/a/contacts/nopic/picture", "secret", nil)
+	if rec.Code != 404 || body["error"].(map[string]any)["code"] != "not_found" {
+		t.Fatalf("want 404 not_found, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestContactsRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, _ := do(t, ts, "GET", "/instances/a/contacts", "secret", nil)
+	if rec.Code != 200 {
+		t.Fatalf("want 200, got %d: %s", rec.Code, rec.Body)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("bad body: %s", rec.Body)
+	}
+	if len(list) != 1 || list[0]["jid"] != "5511999999999@s.whatsapp.net" || list[0]["fullName"] != "Jane Doe" {
+		t.Fatalf("unexpected contacts: %v", list)
+	}
+}
+
+func TestCheckNumberRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "GET", "/instances/a/check/5511999999999", "secret", nil)
+	if rec.Code != 200 || body["exists"] != true || body["jid"] != "5511999999999@s.whatsapp.net" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "GET", "/instances/a/check/000", "secret", nil)
+	if rec.Code != 200 || body["exists"] != false {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
 	}
 }
 

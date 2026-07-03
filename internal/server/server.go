@@ -41,6 +41,9 @@ type Manager interface {
 	SendContact(ctx context.Context, name, to, contactName, contactPhone string) (model.SendResult, error)
 	SendPresence(ctx context.Context, name, to, state string) error
 	MarkRead(ctx context.Context, name, to string, messageIds []string, participant string) error
+	ProfilePicture(ctx context.Context, name, jid string) (model.ProfilePicture, error)
+	Contacts(ctx context.Context, name string) ([]model.Contact, error)
+	CheckNumber(ctx context.Context, name, number string) (model.NumberCheck, error)
 }
 
 type Deps struct {
@@ -401,6 +404,36 @@ func New(d Deps) *http.Server {
 				return
 			}
 			writeJSON(w, 200, map[string]string{"status": "read"})
+		})
+
+		r.Get("/instances/{name}/contacts/{jid}/picture", func(w http.ResponseWriter, req *http.Request) {
+			pic, err := d.Manager.ProfilePicture(req.Context(), chi.URLParam(req, "name"), chi.URLParam(req, "jid"))
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, pic)
+		})
+
+		r.Get("/instances/{name}/contacts", func(w http.ResponseWriter, req *http.Request) {
+			list, err := d.Manager.Contacts(req.Context(), chi.URLParam(req, "name"))
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			if list == nil {
+				list = []model.Contact{}
+			}
+			writeJSON(w, 200, list)
+		})
+
+		r.Get("/instances/{name}/check/{number}", func(w http.ResponseWriter, req *http.Request) {
+			res, err := d.Manager.CheckNumber(req.Context(), chi.URLParam(req, "name"), chi.URLParam(req, "number"))
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, res)
 		})
 	})
 

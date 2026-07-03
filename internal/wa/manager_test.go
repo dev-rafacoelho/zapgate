@@ -166,3 +166,48 @@ func TestConnectAlreadyConnected(t *testing.T) {
 		t.Fatalf("want ErrBadRequest, got %v", err)
 	}
 }
+
+func TestProfilePictureNotConnected(t *testing.T) {
+	m := newTestManager()
+	m.sessions["a"] = &session{status: model.StatusQRPending}
+	if _, err := m.ProfilePicture(t.Context(), "a", "5511999999999"); !errors.Is(err, model.ErrNotConnected) {
+		t.Fatalf("want ErrNotConnected, got %v", err)
+	}
+}
+
+func TestProfilePictureUnknownInstance(t *testing.T) {
+	m := newTestManager()
+	if _, err := m.ProfilePicture(t.Context(), "ghost", "5511999999999"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestContactsNotConnected(t *testing.T) {
+	m := newTestManager()
+	m.sessions["a"] = &session{status: model.StatusQRPending}
+	if _, err := m.Contacts(t.Context(), "a"); !errors.Is(err, model.ErrNotConnected) {
+		t.Fatalf("want ErrNotConnected, got %v", err)
+	}
+}
+
+func TestContactsUnknownInstance(t *testing.T) {
+	m := newTestManager()
+	if _, err := m.Contacts(t.Context(), "ghost"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestCheckNumberNotConnected(t *testing.T) {
+	m := newTestManager()
+	m.sessions["a"] = &session{status: model.StatusQRPending}
+	if _, err := m.CheckNumber(t.Context(), "a", "5511999999999"); !errors.Is(err, model.ErrNotConnected) {
+		t.Fatalf("want ErrNotConnected, got %v", err)
+	}
+}
+
+func TestCheckNumberUnknownInstance(t *testing.T) {
+	m := newTestManager()
+	if _, err := m.CheckNumber(t.Context(), "ghost", "5511999999999"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
