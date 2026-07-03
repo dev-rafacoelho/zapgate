@@ -167,6 +167,8 @@ O protocolo do WhatsApp não pode ser testado em CI (exige conta real). Antes de
 6. Derrubar a rede do servidor por 60s → status vai para `connecting` e depois reconecta sozinho para `connected`.
 7. Reiniciar o container → sessão reconecta sem pedir QR (dispositivo restaurado do Postgres).
 8. `POST /logout` → status `disconnected`; `POST /instances/{name}/connect` reconecta e `GET /qr` mostra um QR novo (repareamento após logout — ver rota `POST /instances/{name}/connect`).
+9. Responder citando uma mensagem e conferir se o preview da citação renderiza corretamente no celular (limitação conhecida: `QuotedMessage` embutido vazio).
+10. Enviar mensagem via API e conferir se um webhook `message.sent` de eco chega para a própria mensagem — se chegar, o backend deve deduplicar pelo id retornado no POST.
 
 ## Desenvolvimento
 
