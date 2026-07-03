@@ -1,15 +1,35 @@
 package server
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+
+	"github.com/zapprobr/zapgate/internal/media"
+	"github.com/zapprobr/zapgate/internal/model"
 )
 
-// Manager is defined fully in Task 9; nil is allowed until then.
+// Manager is the full surface the HTTP server needs from a WhatsApp session
+// manager (implemented by *wa.Manager).
 type Manager interface {
 	Health() (connected, total int)
+	Create(ctx context.Context, name, webhookURL string) (model.Instance, error)
+	List(ctx context.Context) ([]model.Instance, error)
+	Get(ctx context.Context, name string) (model.Instance, error)
+	QR(ctx context.Context, name string) (string, []byte, error)
+	Logout(ctx context.Context, name string) error
+	Delete(ctx context.Context, name string) error
+	SetWebhook(ctx context.Context, name, url string) error
+	SendText(ctx context.Context, name, to, text, quotedID string) (model.SendResult, error)
+	SendMedia(ctx context.Context, name, to, mediaType, mimeType, caption, fileName string, data []byte) (model.SendResult, error)
+	SendAudio(ctx context.Context, name, to string, data []byte) (model.SendResult, error)
+	Media(ctx context.Context, name, messageID string) ([]byte, string, string, error)
 }
 
 type Deps struct {
@@ -18,19 +38,254 @@ type Deps struct {
 	Port    string
 }
 
+const maxBody = 64 << 20 // 64 MB (media base64)
+
 func New(d Deps) *http.Server {
 	r := chi.NewRouter()
+
 	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
 		connected, total := 0, 0
 		if d.Manager != nil {
 			connected, total = d.Manager.Health()
 		}
-		writeJSON(w, 200, map[string]any{
-			"status":    "ok",
-			"instances": map[string]int{"connected": connected, "total": total},
+		writeJSON(w, 200, map[string]any{"status": "ok",
+			"instances": map[string]int{"connected": connected, "total": total}})
+	})
+
+	r.Group(func(r chi.Router) {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if req.Header.Get("X-Api-Key") != d.APIKey {
+					writeErr(w, 401, "unauthorized", "missing or invalid X-Api-Key")
+					return
+				}
+				req.Body = http.MaxBytesReader(w, req.Body, maxBody)
+				next.ServeHTTP(w, req)
+			})
+		})
+
+		r.Post("/instances", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				Name       string `json:"name"`
+				WebhookURL string `json:"webhookUrl"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.Name == "" || body.WebhookURL == "" {
+				writeErr(w, 422, "invalid_body", "name and webhookUrl are required")
+				return
+			}
+			inst, err := d.Manager.Create(req.Context(), body.Name, body.WebhookURL)
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 201, inst)
+		})
+
+		r.Get("/instances", func(w http.ResponseWriter, req *http.Request) {
+			list, err := d.Manager.List(req.Context())
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			if list == nil {
+				list = []model.Instance{}
+			}
+			writeJSON(w, 200, list)
+		})
+
+		r.Get("/instances/{name}", func(w http.ResponseWriter, req *http.Request) {
+			inst, err := d.Manager.Get(req.Context(), chi.URLParam(req, "name"))
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, inst)
+		})
+
+		r.Get("/instances/{name}/qr", func(w http.ResponseWriter, req *http.Request) {
+			qr, png, err := d.Manager.QR(req.Context(), chi.URLParam(req, "name"))
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, model.QRData{QR: qr, PNG: base64.StdEncoding.EncodeToString(png)})
+		})
+
+		r.Post("/instances/{name}/logout", func(w http.ResponseWriter, req *http.Request) {
+			if err := d.Manager.Logout(req.Context(), chi.URLParam(req, "name")); err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "logged_out"})
+		})
+
+		r.Delete("/instances/{name}", func(w http.ResponseWriter, req *http.Request) {
+			if err := d.Manager.Delete(req.Context(), chi.URLParam(req, "name")); err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "deleted"})
+		})
+
+		r.Patch("/instances/{name}/webhook", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				WebhookURL string `json:"webhookUrl"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.WebhookURL == "" {
+				writeErr(w, 422, "invalid_body", "webhookUrl is required")
+				return
+			}
+			if err := d.Manager.SetWebhook(req.Context(), chi.URLParam(req, "name"), body.WebhookURL); err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "updated"})
+		})
+
+		r.Post("/instances/{name}/messages/text", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				To       string `json:"to"`
+				Text     string `json:"text"`
+				QuotedID string `json:"quotedId"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.To == "" || body.Text == "" {
+				writeErr(w, 422, "invalid_body", "to and text are required")
+				return
+			}
+			res, err := d.Manager.SendText(req.Context(), chi.URLParam(req, "name"), body.To, body.Text, body.QuotedID)
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, res)
+		})
+
+		r.Post("/instances/{name}/messages/media", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				To        string `json:"to"`
+				MediaType string `json:"mediaType"`
+				Base64    string `json:"base64"`
+				URL       string `json:"url"`
+				Caption   string `json:"caption"`
+				FileName  string `json:"fileName"`
+				MimeType  string `json:"mimeType"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.To == "" || body.MediaType == "" {
+				writeErr(w, 422, "invalid_body", "to and mediaType are required")
+				return
+			}
+			data, errCode, errMsg := loadPayload(body.Base64, body.URL)
+			if errCode != "" {
+				writeErr(w, 422, errCode, errMsg)
+				return
+			}
+			mime := body.MimeType
+			if mime == "" {
+				mime = http.DetectContentType(data)
+			}
+			res, err := d.Manager.SendMedia(req.Context(), chi.URLParam(req, "name"), body.To,
+				body.MediaType, mime, body.Caption, body.FileName, data)
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, res)
+		})
+
+		r.Post("/instances/{name}/messages/audio", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				To     string `json:"to"`
+				Base64 string `json:"base64"`
+				URL    string `json:"url"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.To == "" {
+				writeErr(w, 422, "invalid_body", "to is required")
+				return
+			}
+			data, errCode, errMsg := loadPayload(body.Base64, body.URL)
+			if errCode != "" {
+				writeErr(w, 422, errCode, errMsg)
+				return
+			}
+			ogg, err := media.ConvertToOpus(req.Context(), data)
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			res, err := d.Manager.SendAudio(req.Context(), chi.URLParam(req, "name"), body.To, ogg)
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, res)
+		})
+
+		r.Get("/instances/{name}/messages/{messageId}/media", func(w http.ResponseWriter, req *http.Request) {
+			data, mime, fileName, err := d.Manager.Media(req.Context(),
+				chi.URLParam(req, "name"), chi.URLParam(req, "messageId"))
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			w.Header().Set("Content-Type", mime)
+			if fileName != "" {
+				w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fileName))
+			}
+			w.WriteHeader(200)
+			_, _ = w.Write(data)
 		})
 	})
+
 	return &http.Server{Addr: ":" + d.Port, Handler: r}
+}
+
+// loadPayload resolves exactly-one-of base64|url into raw bytes.
+func loadPayload(b64, url string) (data []byte, errCode, errMsg string) {
+	switch {
+	case b64 != "" && url != "":
+		return nil, "invalid_body", "provide exactly one of base64 or url"
+	case b64 != "":
+		d, err := base64.StdEncoding.DecodeString(b64)
+		if err != nil {
+			return nil, "invalid_base64", err.Error()
+		}
+		return d, "", ""
+	case url != "":
+		resp, err := http.Get(url)
+		if err != nil {
+			return nil, "url_fetch_failed", err.Error()
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return nil, "url_fetch_failed", fmt.Sprintf("status %d", resp.StatusCode)
+		}
+		d, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+		if err != nil {
+			return nil, "url_fetch_failed", err.Error()
+		}
+		return d, "", ""
+	default:
+		return nil, "invalid_body", "provide base64 or url"
+	}
+}
+
+func mapErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, model.ErrNotFound):
+		writeErr(w, 404, "not_found", err.Error())
+	case errors.Is(err, model.ErrAlreadyExists):
+		writeErr(w, 409, "instance_already_exists", err.Error())
+	case errors.Is(err, model.ErrNotConnected):
+		writeErr(w, 409, "instance_not_connected", err.Error())
+	case errors.Is(err, model.ErrNoQR):
+		writeErr(w, 404, "no_qr_pending", err.Error())
+	case errors.Is(err, model.ErrAudioConversion):
+		writeErr(w, 422, "audio_conversion_failed", err.Error())
+	case errors.Is(err, model.ErrBadRequest):
+		writeErr(w, 422, "invalid_body", err.Error())
+	default:
+		writeErr(w, 502, "upstream_error", err.Error())
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
