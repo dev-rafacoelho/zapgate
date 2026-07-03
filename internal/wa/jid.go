@@ -9,6 +9,28 @@ import (
 	"github.com/zapprobr/zapgate/internal/model"
 )
 
+// minPhoneDigits is the minimum digit count a bare phone number must have to
+// be considered plausible input. Shared by ToJID and CheckNumber's input
+// validation so both apply the same threshold.
+const minPhoneDigits = 8
+
+// digitsOnly extracts the ASCII digits from s, discarding everything else
+// (spaces, punctuation, '+', letters).
+func digitsOnly(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, s)
+}
+
+// hasEnoughDigits reports whether s contains at least minPhoneDigits digit
+// characters — the same bare-number validity threshold ToJID applies.
+func hasEnoughDigits(s string) bool {
+	return len(digitsOnly(s)) >= minPhoneDigits
+}
+
 // ToJID normalizes a phone number or WhatsApp JID string into a types.JID.
 //
 // Accepted inputs:
@@ -31,13 +53,8 @@ func ToJID(to string) (types.JID, error) {
 		}
 		return jid, nil
 	}
-	digits := strings.Map(func(r rune) rune {
-		if r >= '0' && r <= '9' {
-			return r
-		}
-		return -1
-	}, to)
-	if len(digits) < 8 {
+	digits := digitsOnly(to)
+	if len(digits) < minPhoneDigits {
 		return types.JID{}, fmt.Errorf("%w: invalid number %q", model.ErrBadRequest, to)
 	}
 	return types.NewJID(digits, types.DefaultUserServer), nil

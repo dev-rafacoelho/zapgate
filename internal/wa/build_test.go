@@ -103,6 +103,48 @@ func TestBuildContact(t *testing.T) {
 	}
 }
 
+func TestBuildContactEscapesNewline(t *testing.T) {
+	m := BuildContact("Jane\nTEL;waid=999:+999", "+55 (11) 99999-9999")
+	c := m.GetContactMessage()
+	vcard := c.GetVcard()
+	if !strings.Contains(vcard, "TEL;type=CELL;waid=5511999999999:+5511999999999") {
+		t.Fatalf("expected legitimate TEL line intact: %q", vcard)
+	}
+	// The only real TEL line must be the legitimate one built from `phone`;
+	// the injected "TEL;waid=999:+999" from displayName must not appear as
+	// its own line (i.e. not preceded by a newline).
+	if strings.Contains(vcard, "\nTEL;waid=999:+999") {
+		t.Fatalf("newline injection produced a second TEL line: %q", vcard)
+	}
+	lines := strings.Split(vcard, "\n")
+	telLines := 0
+	for _, l := range lines {
+		if strings.HasPrefix(l, "TEL") {
+			telLines++
+		}
+	}
+	if telLines != 1 {
+		t.Fatalf("want exactly 1 TEL line, got %d: %q", telLines, vcard)
+	}
+	if strings.Contains(vcard, "\n") == false {
+		t.Fatalf("vcard should still contain its normal structural newlines: %q", vcard)
+	}
+	// The injected content must appear inline within the FN line, not as a
+	// separate line.
+	fnLine := lines[2]
+	if !strings.HasPrefix(fnLine, "FN:") || !strings.Contains(fnLine, `TEL\;waid=999:+999`) {
+		t.Fatalf("expected injected (escaped) content folded into FN line, got lines: %q", lines)
+	}
+}
+
+func TestBuildContactEscapesSpecials(t *testing.T) {
+	m := BuildContact(`Jane; Doe, Inc\`, "+55 (11) 99999-9999")
+	vcard := m.GetContactMessage().GetVcard()
+	if !strings.Contains(vcard, `FN:Jane\; Doe\, Inc\\`) {
+		t.Fatalf("expected escaped specials in FN: %q", vcard)
+	}
+}
+
 func TestBuildSticker(t *testing.T) {
 	up := whatsmeow.UploadResponse{URL: "u", DirectPath: "d", MediaKey: []byte{1, 2}, FileEncSHA256: []byte{3, 4},
 		FileSHA256: []byte{5, 6}, FileLength: 11}

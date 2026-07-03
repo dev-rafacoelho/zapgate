@@ -27,6 +27,25 @@ func TestToJID(t *testing.T) {
 	}
 }
 
+func TestHasEnoughDigits(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{"", false},
+		{"abc", false},
+		{"!!!", false},
+		{"1234567", false},
+		{"12345678", true},
+		{"+55 (11) 99999-9999", true},
+	}
+	for _, c := range cases {
+		if got := hasEnoughDigits(c.in); got != c.want {
+			t.Fatalf("hasEnoughDigits(%q) = %v; want %v", c.in, got, c.want)
+		}
+	}
+}
+
 func TestToE164(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"66997249228", "+66997249228"},

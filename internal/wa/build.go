@@ -80,6 +80,21 @@ func BuildAudio(up whatsmeow.UploadResponse) *waE2E.Message {
 	}}
 }
 
+// escapeVCard escapes a value for safe embedding inside a single vCard 3.0
+// text-value line: it strips CR/LF (a raw newline would let the value inject
+// arbitrary extra vCard lines, e.g. a bogus second TEL) and backslash-escapes
+// the characters vCard reserves as structural (backslash, semicolon, comma).
+// Backslash must be escaped first so the escaping of the other characters
+// isn't itself re-escaped.
+func escapeVCard(s string) string {
+	s = strings.ReplaceAll(s, "\r", "")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\\", "\\\\")
+	s = strings.ReplaceAll(s, ";", "\\;")
+	s = strings.ReplaceAll(s, ",", "\\,")
+	return s
+}
+
 // BuildContact builds a contact-card (vCard 3.0) message.
 func BuildContact(displayName, phone string) *waE2E.Message {
 	digits := strings.Map(func(r rune) rune {
@@ -89,7 +104,12 @@ func BuildContact(displayName, phone string) *waE2E.Message {
 		return -1
 	}, phone)
 	normalizedPhone := "+" + digits
-	vcard := fmt.Sprintf("BEGIN:VCARD\nVERSION:3.0\nFN:%s\nTEL;type=CELL;waid=%s:%s\nEND:VCARD", displayName, digits, normalizedPhone)
+	// Only the FN value is attacker-controllable free text; digits/
+	// normalizedPhone are already digit-only/'+'-prefixed above, so they
+	// cannot carry vCard line-injection characters, but escapeVCard is a
+	// no-op on pure digit strings so applying it there too would be harmless.
+	vcard := fmt.Sprintf("BEGIN:VCARD\nVERSION:3.0\nFN:%s\nTEL;type=CELL;waid=%s:%s\nEND:VCARD",
+		escapeVCard(displayName), digits, normalizedPhone)
 	return &waE2E.Message{ContactMessage: &waE2E.ContactMessage{
 		DisplayName: proto.String(displayName),
 		Vcard:       proto.String(vcard),

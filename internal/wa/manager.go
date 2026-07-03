@@ -74,6 +74,9 @@ type Manager struct {
 // (linked devices) list for newly paired devices; it must be set before any
 // client pairs, so it is applied here at construction time.
 func NewManager(st *store.Store, disp *webhook.Dispatcher, databaseURL string, deviceName string) (*Manager, error) {
+	// waStore.DeviceProps is a package-level global read by whatsmeow when a
+	// client pairs; it must be set here, before NewManager returns and any
+	// client has a chance to connect/pair.
 	waStore.DeviceProps.Os = proto.String(deviceName)
 	waStore.DeviceProps.PlatformType = waCompanionReg.DeviceProps_CHROME.Enum()
 	container, err := sqlstore.New(context.Background(), "postgres", databaseURL, waLog.Stdout("whatsmeow-db", "WARN", false))
@@ -347,13 +350,18 @@ func (m *Manager) Connect(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	s.mu.RLock()
+	// Check-and-set the status under a single lock so two concurrent Connect
+	// calls for the same disconnected instance can't both observe
+	// Disconnected and both spawn a connect goroutine (TOCTOU).
+	s.mu.Lock()
 	status := s.status
-	s.mu.RUnlock()
 	switch status {
 	case model.StatusConnected, model.StatusConnecting, model.StatusQRPending:
+		s.mu.Unlock()
 		return fmt.Errorf("%w: instance is %s", model.ErrBadRequest, status)
 	}
+	s.status = model.StatusConnecting
+	s.mu.Unlock()
 	row, err := m.store.GetInstance(ctx, name)
 	if err != nil {
 		return err
@@ -370,7 +378,7 @@ func (m *Manager) Connect(ctx context.Context, name string) error {
 	if oldClient != nil {
 		oldClient.Disconnect()
 	}
-	s.setStatus(model.StatusConnecting)
+	// Status was already set to Connecting above, atomically with the check.
 	go m.connect(s, row.DeviceJID)
 	return nil
 }
@@ -486,6 +494,8 @@ func resolveSender(client *whatsmeow.Client, to string, fromMe bool, participant
 	}
 	switch {
 	case fromMe:
+		// connectedClient (the only path into this function) already
+		// guarantees a paired client, so client.Store.ID is non-nil here.
 		sender = client.Store.ID.ToNonAD()
 	case participant != "":
 		sender, err = ToJID(participant)
@@ -713,6 +723,9 @@ func (m *Manager) CheckNumber(ctx context.Context, name, number string) (model.N
 	_, client, err := m.connectedClient(name)
 	if err != nil {
 		return model.NumberCheck{}, err
+	}
+	if !hasEnoughDigits(number) {
+		return model.NumberCheck{}, fmt.Errorf("%w: number must contain digits", model.ErrBadRequest)
 	}
 	results, err := client.IsOnWhatsApp(ctx, []string{toE164(number)})
 	if err != nil {
