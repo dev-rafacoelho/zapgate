@@ -13,6 +13,8 @@ func TestToJID(t *testing.T) {
 		{"120363@g.us", "120363@g.us", true},
 		{"", "", false},
 		{"abc", "", false},
+		{"1234567", "", false},
+		{"12345678", "12345678@s.whatsapp.net", true},
 	}
 	for _, c := range cases {
 		jid, err := ToJID(c.in)
