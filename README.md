@@ -1,0 +1,200 @@
+# ZapGate
+
+ZapGate é um gateway WhatsApp mínimo e rápido, escrito em Go com a biblioteca [whatsmeow](https://github.com/tulir/whatsmeow), criado para substituir o Evolution API como ponte de WhatsApp do ZapPro BR. Ele expõe uma API REST própria (instâncias, envio de texto/mídia/áudio, recebimento via webhook) com estado de sessão persistido no PostgreSQL, processo único e caminho de envio que não depende do banco nem de cache externo — o objetivo nº 1 é latência de resposta consistente. Não é uma reimplementação do protocolo do WhatsApp (usa whatsmeow) nem busca paridade total com o Evolution na v1: cobre apenas o que o ZapPro consome hoje.
+
+## Aviso importante: protocolo não-oficial / risco de banimento
+
+O WhatsApp não oferece uma API pública gratuita para automação de contas pessoais/business comuns. O ZapGate, assim como o Evolution API/WAHA que ele substitui, usa a biblioteca não-oficial `whatsmeow`, que se conecta ao WhatsApp Web/Multi-Device emulando um cliente legítimo. Isso **não elimina o risco de banimento** da conta conectada — o risco é o mesmo que já existe hoje com o Evolution. Mitigações (delays entre disparos, evitar spam, não automatizar em excesso) continuam sendo responsabilidade do backend ZapPro, não do gateway. Use apenas números de teste/dedicados para desenvolvimento e siga as práticas de anti-ban já adotadas em produção.
+
+## Variáveis de ambiente
+
+| Variável | Obrigatória | Default | Descrição |
+|---|---|---|---|
+| `DATABASE_URL` | sim | — | DSN do PostgreSQL (ex: `postgres://user:pass@host:5432/zapgate?sslmode=disable`). Usado para sessões whatsmeow, registro de instâncias e chaves de mídia. Se a conexão falhar no boot, o processo aborta (fail-fast). |
+| `API_KEY` | sim | — | Chave estática exigida no header `X-Api-Key` em todas as rotas exceto `/health`. Também enviada nos POSTs de webhook para o backend validar a origem. |
+| `PORT` | não | `8080` | Porta HTTP do servidor. |
+| `LOG_LEVEL` | não | `info` | Nível de log (`info` ou `debug`). Logs estruturados em JSON no stdout. |
+
+Veja `.env.example` para um modelo local.
+
+## Rotas da API
+
+Todas as rotas (exceto `/health`) exigem o header `X-Api-Key: <API_KEY>`. Erros seguem o envelope `{"error": {"code": "...", "message": "..."}}` com status HTTP coerente (400/401/404/409/422/502).
+
+### `GET /health`
+Sem autenticação. Status do processo e contagem de instâncias.
+
+```bash
+curl -s http://localhost:8080/health
+# {"status":"ok","instances":{"connected":1,"total":2}}
+```
+
+### `POST /instances`
+Cria o registro da instância e inicia a sessão. 409 se o nome já existir.
+
+```bash
+curl -s -X POST http://localhost:8080/instances \
+  -H "X-Api-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"name":"cliente-abc","webhookUrl":"https://backend.zapprobr.com/hooks/zapgate"}'
+```
+
+### `GET /instances`
+Lista todas as instâncias com status.
+
+```bash
+curl -s http://localhost:8080/instances -H "X-Api-Key: $API_KEY"
+```
+
+### `GET /instances/{name}`
+Detalhe de uma instância: `{name, status, phone?, connectedAt?}` (`status` ∈ `disconnected | connecting | qr_pending | connected`).
+
+```bash
+curl -s http://localhost:8080/instances/cliente-abc -H "X-Api-Key: $API_KEY"
+```
+
+### `GET /instances/{name}/qr`
+QR code pendente para escanear. 404 se não houver QR pendente no momento.
+
+```bash
+curl -s http://localhost:8080/instances/cliente-abc/qr -H "X-Api-Key: $API_KEY"
+# {"qr":"2@abcd...","png":"iVBORw0KGgo..."}
+```
+
+### `POST /instances/{name}/logout`
+Desloga a sessão mantendo o registro (permite reconectar com novo QR).
+
+```bash
+curl -s -X POST http://localhost:8080/instances/cliente-abc/logout -H "X-Api-Key: $API_KEY"
+```
+
+### `DELETE /instances/{name}`
+Desloga e apaga sessão, registro e chaves de mídia associadas.
+
+```bash
+curl -s -X DELETE http://localhost:8080/instances/cliente-abc -H "X-Api-Key: $API_KEY"
+```
+
+### `PATCH /instances/{name}/webhook`
+Atualiza a URL de webhook da instância.
+
+```bash
+curl -s -X PATCH http://localhost:8080/instances/cliente-abc/webhook \
+  -H "X-Api-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"webhookUrl":"https://backend.zapprobr.com/hooks/zapgate-v2"}'
+```
+
+### `POST /instances/{name}/messages/text`
+Envia texto. `to` aceita número E.164 (`5511999999999`) ou JID completo. Retorna `{id, timestamp}`.
+
+```bash
+curl -s -X POST http://localhost:8080/instances/cliente-abc/messages/text \
+  -H "X-Api-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"to":"5511999999999","text":"Olá!","quotedId":""}'
+```
+
+### `POST /instances/{name}/messages/media`
+Envia imagem/vídeo/documento. Exatamente um entre `base64` e `url`.
+
+```bash
+curl -s -X POST http://localhost:8080/instances/cliente-abc/messages/media \
+  -H "X-Api-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"to":"5511999999999","mediaType":"image","base64":"<base64 do arquivo>","caption":"Foto"}'
+```
+
+### `POST /instances/{name}/messages/audio`
+Converte o áudio (via ffmpeg embutido) para ogg/opus e envia como PTT (mensagem de voz). Exatamente um entre `base64` e `url`.
+
+```bash
+curl -s -X POST http://localhost:8080/instances/cliente-abc/messages/audio \
+  -H "X-Api-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"to":"5511999999999","url":"https://exemplo.com/audio.mp3"}'
+```
+
+### `GET /instances/{name}/messages/{messageId}/media`
+Bytes da mídia recebida, com `Content-Type` e `Content-Disposition` corretos. 404 se expirado/desconhecido (chaves de mídia expiram em 30 dias).
+
+```bash
+curl -s http://localhost:8080/instances/cliente-abc/messages/ABCD1234/media \
+  -H "X-Api-Key: $API_KEY" -o media-baixada.bin
+```
+
+## Webhooks (gateway → backend ZapPro)
+
+O gateway faz `POST` na `webhookUrl` cadastrada da instância, com o header `X-Api-Key` (para o backend validar a origem) e um envelope único:
+
+```json
+{
+  "event": "message.received",
+  "instance": "cliente-abc",
+  "timestamp": 1751545200,
+  "data": { }
+}
+```
+
+Mídia **não** vai inline no webhook — o backend baixa via `GET .../messages/{messageId}/media` quando precisar.
+
+### Eventos v1
+
+| Evento | `data` |
+|---|---|
+| `message.received` | `{id, from, to, isGroup, senderName, type: text\|image\|video\|audio\|document\|sticker\|other, text?, media?: {mimeType, fileName, size}, quotedId?, timestamp}` |
+| `message.sent` | mesmo formato de `message.received` (mensagens enviadas por outro dispositivo do mesmo número — fromMe) |
+| `message.status` | `{id, to, status: delivered\|read}` |
+| `connection.update` | `{status, phone?, reason?}` |
+| `qr.updated` | `{qr, png}` |
+
+## Retry de webhook
+
+O dispatcher entrega cada evento em ordem por instância (instâncias não bloqueiam umas às outras) e tenta a entrega até **3 vezes**: uma tentativa imediata e, se falhar (erro de rede ou status HTTP fora de 2xx), mais duas tentativas com espera de **1s** antes da segunda e **5s** antes da terceira. Após a terceira falha, o evento é descartado e um log de erro é emitido — não há persistência em disco da fila, então eventos não entregues se perdem em um restart do container (limitação aceita para o MVP; mitigada pelo *graceful shutdown*, que drena as filas por até 10s antes de encerrar o processo).
+
+## Checklist de release (E2E manual)
+
+O protocolo do WhatsApp não pode ser testado em CI (exige conta real). Antes de qualquer release, rode manualmente com um número de teste:
+
+1. `POST /instances` → `GET /qr` → escanear com um número de teste → status vira `connected`; webhook `connection.update` recebido.
+2. Enviar texto para outro número; verificar entrega e resposta `{id, timestamp}`.
+3. Enviar imagem (base64) com legenda; enviar áudio (mp3 via `url`) → chega como mensagem de voz (PTT).
+4. Receber texto + imagem do outro número → webhooks `message.received`; `GET .../media` baixa os bytes da imagem.
+5. Responder pelo celular marca como lida → `message.status` com `read` chega.
+6. Derrubar a rede do servidor por 60s → status vai para `connecting` e depois reconecta sozinho para `connected`.
+7. Reiniciar o container → sessão reconecta sem pedir QR (dispositivo restaurado do Postgres).
+8. `POST /logout` → status `disconnected`; `GET /qr` após novo `connect` mostra um QR novo.
+
+## Desenvolvimento
+
+### Postgres local
+
+```bash
+docker compose -f docker-compose.dev.yml up -d
+```
+
+Sobe um Postgres 16 em `localhost:5433` (usuário/senha/banco `zapgate`). Copie `.env.example` para `.env` e ajuste se necessário.
+
+### Rodando os testes
+
+Testes unitários rodam sem dependências externas:
+
+```bash
+go test ./...
+```
+
+Testes de integração do `internal/store` sobem contra o Postgres real e são pulados automaticamente se a variável não estiver definida:
+
+```bash
+export TEST_DATABASE_URL='postgres://zapgate:zapgate@localhost:5433/zapgate?sslmode=disable'
+go test ./internal/store/...
+```
+
+Testes de áudio (`internal/media`) exigem `ffmpeg` no PATH; também são pulados automaticamente se o binário não for encontrado.
+
+### Build da imagem Docker
+
+```bash
+docker build -t zapgate .
+docker run --rm -d --name zapgate -p 8080:8080 \
+  -e DATABASE_URL='postgres://zapgate:zapgate@host.docker.internal:5433/zapgate?sslmode=disable' \
+  -e API_KEY=dev zapgate
+curl -s http://localhost:8080/health
+```
+
+A imagem final (`alpine` + `ffmpeg` + `ca-certificates` + `tzdata`) roda o binário estático compilado com `CGO_ENABLED=0`.

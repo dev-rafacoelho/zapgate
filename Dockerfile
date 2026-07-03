@@ -1,0 +1,13 @@
+# syntax=docker/dockerfile:1
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /zapgate ./cmd/zapgate
+
+FROM alpine:3.20
+RUN apk add --no-cache ffmpeg ca-certificates tzdata
+COPY --from=build /zapgate /usr/local/bin/zapgate
+EXPOSE 8080
+ENTRYPOINT ["zapgate"]
