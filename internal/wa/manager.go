@@ -11,11 +11,13 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/skip2/go-qrcode"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	waStore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	waLog "go.mau.fi/whatsmeow/util/log"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/zapprobr/zapgate/internal/model"
 	"github.com/zapprobr/zapgate/internal/store"
@@ -66,7 +68,13 @@ type Manager struct {
 // NewManager opens the whatsmeow sqlstore container on the given Postgres
 // database and returns an empty Manager. Call BootReconnect to restore
 // previously created instances.
-func NewManager(st *store.Store, disp *webhook.Dispatcher, databaseURL string) (*Manager, error) {
+//
+// deviceName controls the name shown in WhatsApp's "Aparelhos conectados"
+// (linked devices) list for newly paired devices; it must be set before any
+// client pairs, so it is applied here at construction time.
+func NewManager(st *store.Store, disp *webhook.Dispatcher, databaseURL string, deviceName string) (*Manager, error) {
+	waStore.DeviceProps.Os = proto.String(deviceName)
+	waStore.DeviceProps.PlatformType = waCompanionReg.DeviceProps_DESKTOP.Enum()
 	container, err := sqlstore.New(context.Background(), "postgres", databaseURL, waLog.Stdout("whatsmeow-db", "WARN", false))
 	if err != nil {
 		return nil, fmt.Errorf("open whatsmeow sqlstore: %w", err)

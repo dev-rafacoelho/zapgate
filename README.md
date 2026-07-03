@@ -14,6 +14,7 @@ O WhatsApp não oferece uma API pública gratuita para automação de contas pes
 | `API_KEY` | sim | — | Chave estática exigida no header `X-Api-Key` em todas as rotas exceto `/health`. Também enviada nos POSTs de webhook para o backend validar a origem. |
 | `PORT` | não | `8080` | Porta HTTP do servidor. |
 | `LOG_LEVEL` | não | `info` | Nível de log (`info` ou `debug`). Logs estruturados em JSON no stdout. |
+| `DEVICE_NAME` | não | `Birdly` | Nome exibido em Aparelhos conectados do WhatsApp; só vale para novos pareamentos. |
 
 Veja `.env.example` para um modelo local.
 

@@ -37,7 +37,7 @@ func main() {
 	defer st.Close()
 
 	disp := webhook.New(cfg.APIKey)
-	mgr, err := wa.NewManager(st, disp, cfg.DatabaseURL)
+	mgr, err := wa.NewManager(st, disp, cfg.DatabaseURL, cfg.DeviceName)
 	if err != nil {
 		slog.Error("manager", "err", err)
 		os.Exit(1)

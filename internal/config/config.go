@@ -10,6 +10,7 @@ type Config struct {
 	APIKey      string
 	Port        string
 	LogLevel    string
+	DeviceName  string
 }
 
 func Load() (*Config, error) {
@@ -18,6 +19,7 @@ func Load() (*Config, error) {
 		APIKey:      os.Getenv("API_KEY"),
 		Port:        os.Getenv("PORT"),
 		LogLevel:    os.Getenv("LOG_LEVEL"),
+		DeviceName:  os.Getenv("DEVICE_NAME"),
 	}
 	if c.DatabaseURL == "" || c.APIKey == "" {
 		return nil, errors.New("DATABASE_URL and API_KEY are required")
@@ -27,6 +29,9 @@ func Load() (*Config, error) {
 	}
 	if c.LogLevel == "" {
 		c.LogLevel = "info"
+	}
+	if c.DeviceName == "" {
+		c.DeviceName = "Birdly"
 	}
 	return c, nil
 }
