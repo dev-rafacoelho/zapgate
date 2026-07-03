@@ -22,14 +22,56 @@ func TestBuildTextQuoted(t *testing.T) {
 }
 
 func TestBuildMediaImage(t *testing.T) {
-	up := whatsmeow.UploadResponse{URL: "u", DirectPath: "d", FileLength: 5}
+	up := whatsmeow.UploadResponse{URL: "u", DirectPath: "d", MediaKey: []byte{1, 2}, FileEncSHA256: []byte{3, 4},
+		FileSHA256: []byte{5, 6}, FileLength: 5}
 	m, err := BuildMedia(up, "image", "image/jpeg", "legenda", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	img := m.GetImageMessage()
-	if img.GetURL() != "u" || img.GetMimetype() != "image/jpeg" || img.GetCaption() != "legenda" {
+	if img.GetURL() != "u" || img.GetDirectPath() != "d" || string(img.GetMediaKey()) != "\x01\x02" ||
+		string(img.GetFileEncSHA256()) != "\x03\x04" || string(img.GetFileSHA256()) != "\x05\x06" ||
+		img.GetFileLength() != 5 {
+		t.Fatalf("bad image upload fields: %v", m)
+	}
+	if img.GetMimetype() != "image/jpeg" || img.GetCaption() != "legenda" {
 		t.Fatalf("bad image: %v", m)
+	}
+}
+
+func TestBuildMediaVideo(t *testing.T) {
+	up := whatsmeow.UploadResponse{URL: "u", DirectPath: "d", MediaKey: []byte{1, 2}, FileEncSHA256: []byte{3, 4},
+		FileSHA256: []byte{5, 6}, FileLength: 7}
+	m, err := BuildMedia(up, "video", "video/mp4", "legenda", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := m.GetVideoMessage()
+	if v.GetURL() != "u" || v.GetDirectPath() != "d" || string(v.GetMediaKey()) != "\x01\x02" ||
+		string(v.GetFileEncSHA256()) != "\x03\x04" || string(v.GetFileSHA256()) != "\x05\x06" ||
+		v.GetFileLength() != 7 {
+		t.Fatalf("bad video upload fields: %v", m)
+	}
+	if v.GetMimetype() != "video/mp4" || v.GetCaption() != "legenda" {
+		t.Fatalf("bad video: %v", m)
+	}
+}
+
+func TestBuildMediaDocument(t *testing.T) {
+	up := whatsmeow.UploadResponse{URL: "u", DirectPath: "d", MediaKey: []byte{1, 2}, FileEncSHA256: []byte{3, 4},
+		FileSHA256: []byte{5, 6}, FileLength: 9}
+	m, err := BuildMedia(up, "document", "application/pdf", "legenda", "doc.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := m.GetDocumentMessage()
+	if doc.GetURL() != "u" || doc.GetDirectPath() != "d" || string(doc.GetMediaKey()) != "\x01\x02" ||
+		string(doc.GetFileEncSHA256()) != "\x03\x04" || string(doc.GetFileSHA256()) != "\x05\x06" ||
+		doc.GetFileLength() != 9 {
+		t.Fatalf("bad document upload fields: %v", m)
+	}
+	if doc.GetMimetype() != "application/pdf" || doc.GetCaption() != "legenda" || doc.GetFileName() != "doc.pdf" {
+		t.Fatalf("bad document: %v", m)
 	}
 }
 
