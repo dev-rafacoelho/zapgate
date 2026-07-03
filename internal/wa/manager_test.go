@@ -91,11 +91,13 @@ func TestSendContactUnknownInstance(t *testing.T) {
 	}
 }
 
-func TestSendPresenceInvalidState(t *testing.T) {
+func TestSendPresenceUnknownInstanceBadStateReturnsNotFound(t *testing.T) {
+	// Existence/connection guard must win over content validation: an invalid
+	// state on an unknown instance should surface as ErrNotFound, not
+	// ErrBadRequest.
 	m := newTestManager()
-	m.sessions["a"] = &session{status: model.StatusConnected}
-	if err := m.SendPresence(t.Context(), "a", "5511999999999", "dancing"); !errors.Is(err, model.ErrBadRequest) {
-		t.Fatalf("want ErrBadRequest, got %v", err)
+	if err := m.SendPresence(t.Context(), "ghost", "5511999999999", "dancing"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
 	}
 }
 

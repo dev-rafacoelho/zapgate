@@ -564,12 +564,6 @@ func (m *Manager) SendContact(ctx context.Context, name, to, contactName, contac
 // "composing", "recording", "paused" (per-chat, requires to) or "available",
 // "unavailable" (global, to is ignored).
 func (m *Manager) SendPresence(ctx context.Context, name, to, state string) error {
-	switch state {
-	case "composing", "recording", "paused", "available", "unavailable":
-		// valid; handled below once we have a connected client.
-	default:
-		return fmt.Errorf("%w: invalid state %q", model.ErrBadRequest, state)
-	}
 	_, client, err := m.connectedClient(name)
 	if err != nil {
 		return err
@@ -593,8 +587,10 @@ func (m *Manager) SendPresence(ctx context.Context, name, to, state string) erro
 		return client.SendChatPresence(ctx, jid, types.ChatPresencePaused, types.ChatPresenceMediaText)
 	case "available":
 		return client.SendPresence(ctx, types.PresenceAvailable)
-	default: // "unavailable"
+	case "unavailable":
 		return client.SendPresence(ctx, types.PresenceUnavailable)
+	default:
+		return fmt.Errorf("%w: invalid state %q", model.ErrBadRequest, state)
 	}
 }
 
