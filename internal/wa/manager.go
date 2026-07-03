@@ -559,6 +559,71 @@ func (m *Manager) SendContact(ctx context.Context, name, to, contactName, contac
 	return model.SendResult{ID: string(resp.ID), Timestamp: resp.Timestamp.Unix()}, nil
 }
 
+// SendPresence updates typing/recording/paused status for a specific chat, or
+// the account's global online/offline presence. state is one of
+// "composing", "recording", "paused" (per-chat, requires to) or "available",
+// "unavailable" (global, to is ignored).
+func (m *Manager) SendPresence(ctx context.Context, name, to, state string) error {
+	switch state {
+	case "composing", "recording", "paused", "available", "unavailable":
+		// valid; handled below once we have a connected client.
+	default:
+		return fmt.Errorf("%w: invalid state %q", model.ErrBadRequest, state)
+	}
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return err
+	}
+	switch state {
+	case "composing", "recording":
+		jid, err := ToJID(to)
+		if err != nil {
+			return err
+		}
+		media := types.ChatPresenceMediaText
+		if state == "recording" {
+			media = types.ChatPresenceMediaAudio
+		}
+		return client.SendChatPresence(ctx, jid, types.ChatPresenceComposing, media)
+	case "paused":
+		jid, err := ToJID(to)
+		if err != nil {
+			return err
+		}
+		return client.SendChatPresence(ctx, jid, types.ChatPresencePaused, types.ChatPresenceMediaText)
+	case "available":
+		return client.SendPresence(ctx, types.PresenceAvailable)
+	default: // "unavailable"
+		return client.SendPresence(ctx, types.PresenceUnavailable)
+	}
+}
+
+// MarkRead sends a read receipt for messageIds in the given chat. participant
+// identifies the original sender in group chats; for 1:1 chats it is empty
+// and the chat JID itself is used as the sender.
+func (m *Manager) MarkRead(ctx context.Context, name, to string, messageIds []string, participant string) error {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return err
+	}
+	chat, err := ToJID(to)
+	if err != nil {
+		return err
+	}
+	sender := chat
+	if participant != "" {
+		sender, err = ToJID(participant)
+		if err != nil {
+			return err
+		}
+	}
+	ids := make([]types.MessageID, len(messageIds))
+	for i, id := range messageIds {
+		ids[i] = types.MessageID(id)
+	}
+	return client.MarkRead(ctx, ids, time.Now(), chat, sender)
+}
+
 // --- media download ---
 
 var mediaTypeMap = map[string]whatsmeow.MediaType{

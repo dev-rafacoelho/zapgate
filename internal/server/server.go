@@ -39,6 +39,8 @@ type Manager interface {
 	RevokeMessage(ctx context.Context, name, to, messageId string, fromMe bool, participant string) (model.SendResult, error)
 	EditMessage(ctx context.Context, name, to, messageId, text string) (model.SendResult, error)
 	SendContact(ctx context.Context, name, to, contactName, contactPhone string) (model.SendResult, error)
+	SendPresence(ctx context.Context, name, to, state string) error
+	MarkRead(ctx context.Context, name, to string, messageIds []string, participant string) error
 }
 
 type Deps struct {
@@ -359,6 +361,46 @@ func New(d Deps) *http.Server {
 				return
 			}
 			writeJSON(w, 200, res)
+		})
+
+		r.Post("/instances/{name}/presence", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				To    string `json:"to"`
+				State string `json:"state"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.State == "" {
+				writeErr(w, 422, "invalid_body", "state is required")
+				return
+			}
+			switch body.State {
+			case "composing", "recording", "paused":
+				if body.To == "" {
+					writeErr(w, 422, "invalid_body", "to is required for this state")
+					return
+				}
+			}
+			if err := d.Manager.SendPresence(req.Context(), chi.URLParam(req, "name"), body.To, body.State); err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "sent"})
+		})
+
+		r.Post("/instances/{name}/messages/read", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				To          string   `json:"to"`
+				MessageIds  []string `json:"messageIds"`
+				Participant string   `json:"participant"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.To == "" || len(body.MessageIds) == 0 {
+				writeErr(w, 422, "invalid_body", "to and messageIds are required")
+				return
+			}
+			if err := d.Manager.MarkRead(req.Context(), chi.URLParam(req, "name"), body.To, body.MessageIds, body.Participant); err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "read"})
 		})
 	})
 

@@ -77,6 +77,58 @@ func TestSendContactNotConnected(t *testing.T) {
 	}
 }
 
+func TestRevokeMessageUnknownInstance(t *testing.T) {
+	m := newTestManager()
+	if _, err := m.RevokeMessage(t.Context(), "ghost", "5511999999999", "MSGID", true, ""); err != model.ErrNotFound {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestSendContactUnknownInstance(t *testing.T) {
+	m := newTestManager()
+	if _, err := m.SendContact(t.Context(), "ghost", "5511999999999", "Jane Doe", "5511988888888"); err != model.ErrNotFound {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestSendPresenceInvalidState(t *testing.T) {
+	m := newTestManager()
+	m.sessions["a"] = &session{status: model.StatusConnected}
+	if err := m.SendPresence(t.Context(), "a", "5511999999999", "dancing"); !errors.Is(err, model.ErrBadRequest) {
+		t.Fatalf("want ErrBadRequest, got %v", err)
+	}
+}
+
+func TestSendPresenceNotConnected(t *testing.T) {
+	m := newTestManager()
+	m.sessions["a"] = &session{status: model.StatusQRPending}
+	if err := m.SendPresence(t.Context(), "a", "5511999999999", "composing"); err != model.ErrNotConnected {
+		t.Fatalf("want ErrNotConnected, got %v", err)
+	}
+}
+
+func TestSendPresenceUnknownInstance(t *testing.T) {
+	m := newTestManager()
+	if err := m.SendPresence(t.Context(), "ghost", "5511999999999", "composing"); err != model.ErrNotFound {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestMarkReadNotConnected(t *testing.T) {
+	m := newTestManager()
+	m.sessions["a"] = &session{status: model.StatusQRPending}
+	if err := m.MarkRead(t.Context(), "a", "5511999999999", []string{"MSGID"}, ""); err != model.ErrNotConnected {
+		t.Fatalf("want ErrNotConnected, got %v", err)
+	}
+}
+
+func TestMarkReadUnknownInstance(t *testing.T) {
+	m := newTestManager()
+	if err := m.MarkRead(t.Context(), "ghost", "5511999999999", []string{"MSGID"}, ""); err != model.ErrNotFound {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
 func TestSendTextUnknownInstance(t *testing.T) {
 	m := newTestManager()
 	if _, err := m.SendText(t.Context(), "ghost", "5511999999999", "oi", ""); err != model.ErrNotFound {

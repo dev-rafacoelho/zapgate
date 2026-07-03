@@ -95,6 +95,21 @@ func (f *fakeManager) SendContact(_ context.Context, name, to, contactName, cont
 	}
 	return model.SendResult{ID: "CONTACT1", Timestamp: 42}, nil
 }
+func (f *fakeManager) SendPresence(_ context.Context, name, to, state string) error {
+	if name == "off" {
+		return model.ErrNotConnected
+	}
+	if state == "bogus" {
+		return model.ErrBadRequest
+	}
+	return nil
+}
+func (f *fakeManager) MarkRead(_ context.Context, name, to string, messageIds []string, participant string) error {
+	if name == "off" {
+		return model.ErrNotConnected
+	}
+	return nil
+}
 
 func newTestServer() (*fakeManager, *httptest.Server) {
 	fm := &fakeManager{instances: map[string]model.Instance{}}
@@ -403,6 +418,13 @@ func TestSendReactionRoute(t *testing.T) {
 	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
 		t.Fatalf("want 422 invalid_body for missing to, got %d: %s", rec.Code, rec.Body)
 	}
+	// An explicitly empty emoji is the documented way to remove a reaction,
+	// and must not be rejected as a missing field.
+	rec, body = do(t, ts, "POST", "/instances/a/messages/reaction", "secret",
+		map[string]string{"to": "5511999999999", "messageId": "MSGID", "emoji": ""})
+	if rec.Code != 200 || body["id"] != "REACT1" {
+		t.Fatalf("want 200 for empty emoji (remove reaction), got %d: %s", rec.Code, rec.Body)
+	}
 }
 
 func TestRevokeMessageRoute(t *testing.T) {
@@ -449,6 +471,45 @@ func TestSendContactRoute(t *testing.T) {
 		map[string]string{"to": "5511999999999", "contactName": "Jane Doe"})
 	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
 		t.Fatalf("want 422 invalid_body for missing contactPhone, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSendPresenceRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "POST", "/instances/a/presence", "secret",
+		map[string]string{"to": "5511999999999", "state": "composing"})
+	if rec.Code != 200 || body["status"] != "sent" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances/a/presence", "secret",
+		map[string]string{"to": "5511999999999", "state": "bogus"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for invalid state, got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances/a/presence", "secret", map[string]string{"to": "5511999999999"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for missing state, got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances/a/presence", "secret", map[string]string{"state": "available"})
+	if rec.Code != 200 || body["status"] != "sent" {
+		t.Fatalf("want 200 for available with no to, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestMarkReadRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "POST", "/instances/a/messages/read", "secret",
+		map[string]any{"to": "5511999999999", "messageIds": []string{"MSGID"}})
+	if rec.Code != 200 || body["status"] != "read" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances/a/messages/read", "secret", map[string]string{"to": "5511999999999"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for missing messageIds, got %d: %s", rec.Code, rec.Body)
 	}
 }
 
