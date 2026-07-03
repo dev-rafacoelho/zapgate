@@ -1,5 +1,5 @@
-zapgate.exe
-zapgate
+/zapgate.exe
+/zapgate
 .env
 *.log
 .superpowers/
