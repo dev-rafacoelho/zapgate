@@ -1,0 +1,471 @@
+package wa
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	_ "github.com/lib/pq"
+	"github.com/skip2/go-qrcode"
+	"go.mau.fi/whatsmeow"
+	waStore "go.mau.fi/whatsmeow/store"
+	"go.mau.fi/whatsmeow/store/sqlstore"
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
+	waLog "go.mau.fi/whatsmeow/util/log"
+
+	"github.com/zapprobr/zapgate/internal/model"
+	"github.com/zapprobr/zapgate/internal/store"
+	"github.com/zapprobr/zapgate/internal/webhook"
+)
+
+// session holds the live state of one WhatsApp instance. All mutable fields
+// are guarded by mu; the name never changes after creation.
+type session struct {
+	mu          sync.RWMutex
+	name        string
+	webhookURL  string
+	client      *whatsmeow.Client
+	status      model.Status
+	qrCode      string
+	phone       string
+	connectedAt *time.Time
+	cancelQR    context.CancelFunc
+}
+
+func (s *session) snapshot() model.Instance {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return model.Instance{Name: s.name, WebhookURL: s.webhookURL, Status: s.status,
+		Phone: s.phone, ConnectedAt: s.connectedAt}
+}
+
+func (s *session) setStatus(st model.Status) {
+	s.mu.Lock()
+	s.status = st
+	if st == model.StatusConnected {
+		now := time.Now()
+		s.connectedAt = &now
+	}
+	s.mu.Unlock()
+}
+
+// Manager owns the registry of sessions plus the shared whatsmeow sqlstore
+// container. It is the single entry point the HTTP server talks to.
+type Manager struct {
+	mu        sync.RWMutex
+	sessions  map[string]*session
+	store     *store.Store
+	disp      *webhook.Dispatcher
+	container *sqlstore.Container
+}
+
+// NewManager opens the whatsmeow sqlstore container on the given Postgres
+// database and returns an empty Manager. Call BootReconnect to restore
+// previously created instances.
+func NewManager(st *store.Store, disp *webhook.Dispatcher, databaseURL string) (*Manager, error) {
+	container, err := sqlstore.New(context.Background(), "postgres", databaseURL, waLog.Stdout("whatsmeow-db", "WARN", false))
+	if err != nil {
+		return nil, fmt.Errorf("open whatsmeow sqlstore: %w", err)
+	}
+	return &Manager{sessions: map[string]*session{}, store: st, disp: disp, container: container}, nil
+}
+
+func (m *Manager) get(name string) (*session, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	s, ok := m.sessions[name]
+	if !ok {
+		return nil, model.ErrNotFound
+	}
+	return s, nil
+}
+
+func (m *Manager) emit(s *session, evt model.Event) {
+	s.mu.RLock()
+	url := s.webhookURL
+	s.mu.RUnlock()
+	m.disp.Enqueue(s.name, url, evt)
+}
+
+// --- lifecycle ---
+
+func (m *Manager) Create(ctx context.Context, name, webhookURL string) (model.Instance, error) {
+	if err := m.store.CreateInstance(ctx, name, webhookURL); err != nil {
+		return model.Instance{}, err
+	}
+	s := &session{name: name, webhookURL: webhookURL, status: model.StatusConnecting}
+	m.mu.Lock()
+	m.sessions[name] = s
+	m.mu.Unlock()
+	go m.connect(s, "")
+	return s.snapshot(), nil
+}
+
+// connect builds the whatsmeow client for a session. deviceJID != "" tries to
+// reuse a stored device (reconnect without QR); otherwise a new device + QR flow.
+func (m *Manager) connect(s *session, deviceJID string) {
+	ctx := context.Background()
+	var dev *waStore.Device
+	if deviceJID != "" {
+		jid, err := types.ParseJID(deviceJID)
+		if err == nil {
+			d, err := m.container.GetDevice(ctx, jid)
+			if err == nil && d != nil {
+				dev = d
+			}
+		}
+	}
+	if dev == nil {
+		dev = m.container.NewDevice()
+	}
+	client := whatsmeow.NewClient(dev, waLog.Stdout("wa-"+s.name, "WARN", false))
+	client.AddEventHandler(func(raw any) { m.handleEvent(s, raw) })
+	s.mu.Lock()
+	s.client = client
+	s.mu.Unlock()
+
+	if client.Store.ID == nil {
+		qrCtx, cancel := context.WithCancel(ctx)
+		s.mu.Lock()
+		s.cancelQR = cancel
+		s.mu.Unlock()
+		qrChan, err := client.GetQRChannel(qrCtx)
+		if err != nil {
+			// Should not happen (Store.ID checked above); avoid ranging a nil channel.
+			slog.Error("get qr channel", "instance", s.name, "err", err)
+			s.setStatus(model.StatusDisconnected)
+			cancel()
+			return
+		}
+		if err := client.Connect(); err != nil {
+			slog.Error("connect failed", "instance", s.name, "err", err)
+			s.setStatus(model.StatusDisconnected)
+			cancel()
+			return
+		}
+		for evt := range qrChan {
+			switch evt.Event {
+			case "code":
+				s.mu.Lock()
+				s.qrCode = evt.Code
+				s.status = model.StatusQRPending
+				s.mu.Unlock()
+				png, _ := qrcode.Encode(evt.Code, qrcode.Medium, 256)
+				m.emit(s, model.Event{Event: "qr.updated", Instance: s.name, Timestamp: time.Now().Unix(),
+					Data: model.QRData{QR: evt.Code, PNG: base64.StdEncoding.EncodeToString(png)}})
+			case "success":
+				// events.Connected handler finalizes state
+			default: // timeout, error
+				s.setStatus(model.StatusDisconnected)
+			}
+		}
+		cancel()
+		return
+	}
+	s.setStatus(model.StatusConnecting)
+	if err := client.Connect(); err != nil {
+		slog.Error("reconnect failed", "instance", s.name, "err", err)
+		s.setStatus(model.StatusDisconnected)
+	}
+	// whatsmeow auto-reconnects from here (EnableAutoReconnect is on by default)
+}
+
+func (m *Manager) handleEvent(s *session, raw any) {
+	switch evt := raw.(type) {
+	case *events.Connected:
+		s.mu.Lock()
+		s.qrCode = ""
+		if s.client.Store.ID != nil {
+			s.phone = s.client.Store.ID.User
+		}
+		s.mu.Unlock()
+		s.setStatus(model.StatusConnected)
+		if s.client.Store.ID != nil {
+			if err := m.store.SetDeviceJID(context.Background(), s.name, s.client.Store.ID.ToNonAD().String()); err != nil {
+				slog.Error("save device jid", "instance", s.name, "err", err)
+			}
+		}
+		m.emit(s, model.Event{Event: "connection.update", Instance: s.name, Timestamp: time.Now().Unix(),
+			Data: model.ConnectionData{Status: model.StatusConnected, Phone: s.snapshot().Phone}})
+	case *events.Disconnected:
+		s.setStatus(model.StatusConnecting) // lib auto-reconnects
+		m.emit(s, model.Event{Event: "connection.update", Instance: s.name, Timestamp: time.Now().Unix(),
+			Data: model.ConnectionData{Status: model.StatusConnecting, Reason: "transport disconnected"}})
+	case *events.LoggedOut:
+		s.setStatus(model.StatusDisconnected)
+		m.emit(s, model.Event{Event: "connection.update", Instance: s.name, Timestamp: time.Now().Unix(),
+			Data: model.ConnectionData{Status: model.StatusDisconnected, Reason: "logged out from phone"}})
+	case *events.Message:
+		e, mk := MapMessage(s.name, evt)
+		if mk != nil {
+			if err := m.store.SaveMediaKeys(context.Background(), *mk); err != nil {
+				slog.Error("save media keys", "instance", s.name, "err", err)
+			}
+		}
+		m.emit(s, e)
+	case *events.Receipt:
+		for _, e := range MapReceipt(s.name, evt) {
+			m.emit(s, e)
+		}
+	}
+}
+
+// BootReconnect restores every instance saved in the store and connects each
+// one in its own goroutine. Instances with a stored device JID reconnect
+// without QR; the rest go through the QR flow again.
+func (m *Manager) BootReconnect(ctx context.Context) {
+	rows, err := m.store.ListInstances(ctx)
+	if err != nil {
+		slog.Error("boot: list instances", "err", err)
+		return
+	}
+	for _, r := range rows {
+		s := &session{name: r.Name, webhookURL: r.WebhookURL, status: model.StatusConnecting}
+		m.mu.Lock()
+		m.sessions[r.Name] = s
+		m.mu.Unlock()
+		go m.connect(s, r.DeviceJID)
+	}
+}
+
+func (m *Manager) List(ctx context.Context) ([]model.Instance, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]model.Instance, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		out = append(out, s.snapshot())
+	}
+	return out, nil
+}
+
+func (m *Manager) Get(ctx context.Context, name string) (model.Instance, error) {
+	s, err := m.get(name)
+	if err != nil {
+		return model.Instance{}, err
+	}
+	return s.snapshot(), nil
+}
+
+// QR returns the current pairing QR code as raw string and PNG bytes.
+func (m *Manager) QR(ctx context.Context, name string) (string, []byte, error) {
+	s, err := m.get(name)
+	if err != nil {
+		return "", nil, err
+	}
+	s.mu.RLock()
+	code, status := s.qrCode, s.status
+	s.mu.RUnlock()
+	if status != model.StatusQRPending || code == "" {
+		return "", nil, model.ErrNoQR
+	}
+	png, err := qrcode.Encode(code, qrcode.Medium, 256)
+	return code, png, err
+}
+
+func (m *Manager) Logout(ctx context.Context, name string) error {
+	s, err := m.get(name)
+	if err != nil {
+		return err
+	}
+	s.mu.RLock()
+	client, cancel := s.client, s.cancelQR
+	s.mu.RUnlock()
+	if cancel != nil {
+		cancel()
+	}
+	if client != nil {
+		if err := client.Logout(ctx); err != nil {
+			slog.Warn("logout request failed, disconnecting anyway", "instance", name, "err", err)
+		}
+		client.Disconnect()
+	}
+	if err := m.store.SetDeviceJID(ctx, name, ""); err != nil {
+		slog.Error("clear device jid", "instance", name, "err", err)
+	}
+	s.setStatus(model.StatusDisconnected)
+	return nil
+}
+
+func (m *Manager) Delete(ctx context.Context, name string) error {
+	if err := m.Logout(ctx, name); err != nil {
+		return err
+	}
+	s, _ := m.get(name)
+	if s != nil {
+		s.mu.RLock()
+		client := s.client
+		s.mu.RUnlock()
+		if client != nil && client.Store != nil {
+			if err := client.Store.Delete(ctx); err != nil {
+				slog.Warn("delete device store", "instance", name, "err", err)
+			}
+		}
+	}
+	m.mu.Lock()
+	delete(m.sessions, name)
+	m.mu.Unlock()
+	return m.store.DeleteInstance(ctx, name)
+}
+
+func (m *Manager) SetWebhook(ctx context.Context, name, url string) error {
+	s, err := m.get(name)
+	if err != nil {
+		return err
+	}
+	if err := m.store.SetWebhook(ctx, name, url); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.webhookURL = url
+	s.mu.Unlock()
+	return nil
+}
+
+// --- sending ---
+
+func (m *Manager) connectedClient(name string) (*session, *whatsmeow.Client, error) {
+	s, err := m.get(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	s.mu.RLock()
+	client, status := s.client, s.status
+	s.mu.RUnlock()
+	if status != model.StatusConnected || client == nil {
+		return nil, nil, model.ErrNotConnected
+	}
+	return s, client, nil
+}
+
+func (m *Manager) SendText(ctx context.Context, name, to, text, quotedID string) (model.SendResult, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	jid, err := ToJID(to)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	resp, err := client.SendMessage(ctx, jid, BuildText(text, quotedID))
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	return model.SendResult{ID: string(resp.ID), Timestamp: resp.Timestamp.Unix()}, nil
+}
+
+func (m *Manager) SendMedia(ctx context.Context, name, to, mediaType, mimeType, caption, fileName string, data []byte) (model.SendResult, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	jid, err := ToJID(to)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	kind, err := UploadKind(mediaType)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	up, err := client.Upload(ctx, data, kind)
+	if err != nil {
+		return model.SendResult{}, fmt.Errorf("upload: %w", err)
+	}
+	msg, err := BuildMedia(up, mediaType, mimeType, caption, fileName)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	resp, err := client.SendMessage(ctx, jid, msg)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	return model.SendResult{ID: string(resp.ID), Timestamp: resp.Timestamp.Unix()}, nil
+}
+
+func (m *Manager) SendAudio(ctx context.Context, name, to string, oggOpus []byte) (model.SendResult, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	jid, err := ToJID(to)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	up, err := client.Upload(ctx, oggOpus, whatsmeow.MediaAudio)
+	if err != nil {
+		return model.SendResult{}, fmt.Errorf("upload: %w", err)
+	}
+	resp, err := client.SendMessage(ctx, jid, BuildAudio(up))
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	return model.SendResult{ID: string(resp.ID), Timestamp: resp.Timestamp.Unix()}, nil
+}
+
+// --- media download ---
+
+var mediaTypeMap = map[string]whatsmeow.MediaType{
+	"image": whatsmeow.MediaImage, "video": whatsmeow.MediaVideo,
+	"audio": whatsmeow.MediaAudio, "document": whatsmeow.MediaDocument,
+	"sticker": whatsmeow.MediaImage,
+}
+
+// Media downloads and decrypts the media attached to a previously received
+// message, using the keys captured when the message event arrived.
+func (m *Manager) Media(ctx context.Context, name, messageID string) ([]byte, string, string, error) {
+	s, err := m.get(name)
+	if err != nil {
+		return nil, "", "", err
+	}
+	mk, err := m.store.GetMediaKeys(ctx, name, messageID)
+	if err != nil {
+		return nil, "", "", err
+	}
+	s.mu.RLock()
+	client := s.client
+	s.mu.RUnlock()
+	if client == nil {
+		return nil, "", "", model.ErrNotConnected
+	}
+	data, err := client.DownloadMediaWithPath(ctx, mk.DirectPath, mk.FileEncSHA256, mk.FileSHA256,
+		mk.MediaKey, mediaTypeMap[mk.MediaType], "", false)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("download: %w", err)
+	}
+	return data, mk.MimeType, mk.FileName, nil
+}
+
+// --- ops ---
+
+func (m *Manager) Health() (connected, total int) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, s := range m.sessions {
+		total++
+		if s.snapshot().Status == model.StatusConnected {
+			connected++
+		}
+	}
+	return connected, total
+}
+
+// Shutdown disconnects every client. It does not log out, so sessions
+// reconnect on next boot via BootReconnect.
+func (m *Manager) Shutdown() {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, s := range m.sessions {
+		s.mu.RLock()
+		client, cancel := s.client, s.cancelQR
+		s.mu.RUnlock()
+		if cancel != nil {
+			cancel()
+		}
+		if client != nil {
+			client.Disconnect()
+		}
+	}
+}
