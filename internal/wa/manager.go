@@ -452,6 +452,26 @@ func (m *Manager) SendAudio(ctx context.Context, name, to string, oggOpus []byte
 	return model.SendResult{ID: string(resp.ID), Timestamp: resp.Timestamp.Unix()}, nil
 }
 
+func (m *Manager) SendSticker(ctx context.Context, name, to string, webp []byte) (model.SendResult, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	jid, err := ToJID(to)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	up, err := client.Upload(ctx, webp, whatsmeow.MediaImage)
+	if err != nil {
+		return model.SendResult{}, fmt.Errorf("upload: %w", err)
+	}
+	resp, err := client.SendMessage(ctx, jid, BuildSticker(up))
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	return model.SendResult{ID: string(resp.ID), Timestamp: resp.Timestamp.Unix()}, nil
+}
+
 // --- media download ---
 
 var mediaTypeMap = map[string]whatsmeow.MediaType{

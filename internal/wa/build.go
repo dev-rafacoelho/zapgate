@@ -78,3 +78,12 @@ func BuildAudio(up whatsmeow.UploadResponse) *waE2E.Message {
 		PTT:        proto.Bool(true),
 	}}
 }
+
+// BuildSticker builds a sticker message from an already-uploaded WebP.
+func BuildSticker(up whatsmeow.UploadResponse) *waE2E.Message {
+	return &waE2E.Message{StickerMessage: &waE2E.StickerMessage{
+		URL: proto.String(up.URL), DirectPath: proto.String(up.DirectPath),
+		MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256,
+		FileLength: proto.Uint64(up.FileLength), Mimetype: proto.String("image/webp"),
+	}}
+}

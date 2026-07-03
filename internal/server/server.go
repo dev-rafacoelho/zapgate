@@ -33,6 +33,7 @@ type Manager interface {
 	SendText(ctx context.Context, name, to, text, quotedID string) (model.SendResult, error)
 	SendMedia(ctx context.Context, name, to, mediaType, mimeType, caption, fileName string, data []byte) (model.SendResult, error)
 	SendAudio(ctx context.Context, name, to string, data []byte) (model.SendResult, error)
+	SendSticker(ctx context.Context, name, to string, data []byte) (model.SendResult, error)
 	Media(ctx context.Context, name, messageID string) ([]byte, string, string, error)
 }
 
@@ -233,6 +234,29 @@ func New(d Deps) *http.Server {
 				return
 			}
 			res, err := d.Manager.SendAudio(req.Context(), chi.URLParam(req, "name"), body.To, ogg)
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, res)
+		})
+
+		r.Post("/instances/{name}/messages/sticker", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				To     string `json:"to"`
+				Base64 string `json:"base64"`
+				URL    string `json:"url"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.To == "" {
+				writeErr(w, 422, "invalid_body", "to is required")
+				return
+			}
+			data, errCode, errMsg := loadPayload(body.Base64, body.URL)
+			if errCode != "" {
+				writeErr(w, 422, errCode, errMsg)
+				return
+			}
+			res, err := d.Manager.SendSticker(req.Context(), chi.URLParam(req, "name"), body.To, data)
 			if err != nil {
 				mapErr(w, err)
 				return

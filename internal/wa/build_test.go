@@ -87,3 +87,18 @@ func TestBuildAudioIsPTT(t *testing.T) {
 		t.Fatalf("bad audio: %v", m)
 	}
 }
+
+func TestBuildSticker(t *testing.T) {
+	up := whatsmeow.UploadResponse{URL: "u", DirectPath: "d", MediaKey: []byte{1, 2}, FileEncSHA256: []byte{3, 4},
+		FileSHA256: []byte{5, 6}, FileLength: 11}
+	m := BuildSticker(up)
+	st := m.GetStickerMessage()
+	if st.GetURL() != "u" || st.GetDirectPath() != "d" || string(st.GetMediaKey()) != "\x01\x02" ||
+		string(st.GetFileEncSHA256()) != "\x03\x04" || string(st.GetFileSHA256()) != "\x05\x06" ||
+		st.GetFileLength() != 11 {
+		t.Fatalf("bad sticker upload fields: %v", m)
+	}
+	if st.GetMimetype() != "image/webp" {
+		t.Fatalf("bad sticker mimetype: %v", m)
+	}
+}

@@ -62,6 +62,9 @@ func (f *fakeManager) SendMedia(_ context.Context, name, to, mt, mime, cap, fn s
 func (f *fakeManager) SendAudio(_ context.Context, name, to string, data []byte) (model.SendResult, error) {
 	return model.SendResult{ID: "A1", Timestamp: 42}, nil
 }
+func (f *fakeManager) SendSticker(_ context.Context, name, to string, data []byte) (model.SendResult, error) {
+	return model.SendResult{ID: "STK1", Timestamp: 42}, nil
+}
 func (f *fakeManager) Media(_ context.Context, name, id string) ([]byte, string, string, error) {
 	if id == "gone" {
 		return nil, "", "", model.ErrNotFound
@@ -259,6 +262,32 @@ func TestSendAudioRouteInvalidPayload(t *testing.T) {
 	rec, body = do(t, ts, "POST", "/instances/a/messages/audio", "secret", map[string]string{})
 	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
 		t.Fatalf("want 422 invalid_body for missing to, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSendStickerRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	b64 := base64.StdEncoding.EncodeToString([]byte("fake-webp-bytes"))
+	rec, body := do(t, ts, "POST", "/instances/a/messages/sticker", "secret", map[string]string{"to": "5511999999999", "base64": b64})
+	if rec.Code != 200 || body["id"] != "STK1" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSendStickerRouteInvalidPayload(t *testing.T) {
+	_, ts := newTestServer()
+	defer ts.Close()
+	rec, body := do(t, ts, "POST", "/instances/a/messages/sticker", "secret", map[string]string{})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for missing to, got %d: %s", rec.Code, rec.Body)
+	}
+	b64 := base64.StdEncoding.EncodeToString([]byte("x"))
+	rec, body = do(t, ts, "POST", "/instances/a/messages/sticker", "secret",
+		map[string]string{"to": "5511999999999", "base64": b64, "url": "http://example.com/s.webp"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for both base64 and url, got %d: %s", rec.Code, rec.Body)
 	}
 }
 

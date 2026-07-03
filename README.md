@@ -119,6 +119,15 @@ curl -s -X POST http://localhost:8080/instances/cliente-abc/messages/audio \
   -d '{"to":"5511999999999","url":"https://exemplo.com/audio.mp3"}'
 ```
 
+### `POST /instances/{name}/messages/sticker`
+Envia uma figurinha (sticker). Exatamente um entre `base64` e `url`. O arquivo deve ser um **WebP pronto** (512x512, fundo transparente) — o gateway não converte, apenas faz upload e envia como `StickerMessage`. A conversão de imagem/vídeo para WebP fica a cargo do backend ZapPro.
+
+```bash
+curl -s -X POST http://localhost:8080/instances/cliente-abc/messages/sticker \
+  -H "X-Api-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"to":"5511999999999","base64":"<base64 do webp 512x512>"}'
+```
+
 ### `GET /instances/{name}/messages/{messageId}/media`
 Bytes da mídia recebida, com `Content-Type` e `Content-Disposition` corretos. 404 se expirado/desconhecido (chaves de mídia expiram em 30 dias).
 
