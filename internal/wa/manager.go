@@ -74,7 +74,7 @@ type Manager struct {
 // client pairs, so it is applied here at construction time.
 func NewManager(st *store.Store, disp *webhook.Dispatcher, databaseURL string, deviceName string) (*Manager, error) {
 	waStore.DeviceProps.Os = proto.String(deviceName)
-	waStore.DeviceProps.PlatformType = waCompanionReg.DeviceProps_DESKTOP.Enum()
+	waStore.DeviceProps.PlatformType = waCompanionReg.DeviceProps_CHROME.Enum()
 	container, err := sqlstore.New(context.Background(), "postgres", databaseURL, waLog.Stdout("whatsmeow-db", "WARN", false))
 	if err != nil {
 		return nil, fmt.Errorf("open whatsmeow sqlstore: %w", err)
