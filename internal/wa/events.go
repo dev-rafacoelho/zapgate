@@ -35,22 +35,27 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 	case msg.GetImageMessage() != nil:
 		m := msg.GetImageMessage()
 		d.Type, d.Text = "image", m.GetCaption()
+		d.QuotedID = m.GetContextInfo().GetStanzaID()
 		d.Media, mk = mediaParts(instance, info.ID, "image", m.GetMimetype(), "", m)
 	case msg.GetVideoMessage() != nil:
 		m := msg.GetVideoMessage()
 		d.Type, d.Text = "video", m.GetCaption()
+		d.QuotedID = m.GetContextInfo().GetStanzaID()
 		d.Media, mk = mediaParts(instance, info.ID, "video", m.GetMimetype(), "", m)
 	case msg.GetAudioMessage() != nil:
 		m := msg.GetAudioMessage()
 		d.Type = "audio"
+		d.QuotedID = m.GetContextInfo().GetStanzaID()
 		d.Media, mk = mediaParts(instance, info.ID, "audio", m.GetMimetype(), "", m)
 	case msg.GetDocumentMessage() != nil:
 		m := msg.GetDocumentMessage()
 		d.Type, d.Text = "document", m.GetCaption()
+		d.QuotedID = m.GetContextInfo().GetStanzaID()
 		d.Media, mk = mediaParts(instance, info.ID, "document", m.GetMimetype(), m.GetFileName(), m)
 	case msg.GetStickerMessage() != nil:
 		m := msg.GetStickerMessage()
 		d.Type = "sticker"
+		d.QuotedID = m.GetContextInfo().GetStanzaID()
 		d.Media, mk = mediaParts(instance, info.ID, "sticker", m.GetMimetype(), "", m)
 	default:
 		d.Type = "other"

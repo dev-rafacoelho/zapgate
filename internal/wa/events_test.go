@@ -1,6 +1,7 @@
 package wa
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -66,6 +67,24 @@ func TestMapImageMessageProducesMediaKeys(t *testing.T) {
 	if mk == nil || mk.DirectPath != "/dp" || mk.MediaType != "image" || mk.FileLength != 99 {
 		t.Fatalf("mk: %+v", mk)
 	}
+	if !bytes.Equal(mk.MediaKey, []byte{1}) || !bytes.Equal(mk.FileEncSHA256, []byte{2}) || !bytes.Equal(mk.FileSHA256, []byte{3}) {
+		t.Fatalf("mk keys: %+v", mk)
+	}
+}
+
+func TestMapImageReplyCarriesQuotedID(t *testing.T) {
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		ImageMessage: &waE2E.ImageMessage{
+			URL: proto.String("u"), DirectPath: proto.String("/dp"),
+			MediaKey: []byte{1}, FileEncSHA256: []byte{2}, FileSHA256: []byte{3},
+			FileLength: proto.Uint64(99), Mimetype: proto.String("image/jpeg"),
+			ContextInfo: &waE2E.ContextInfo{StanzaID: proto.String("Q1")},
+		}}}
+	e, _ := MapMessage("inst", evt)
+	d := e.Data.(model.MessageData)
+	if d.QuotedID != "Q1" {
+		t.Fatalf("quotedId: %+v", d)
+	}
 }
 
 func TestMapReceiptRead(t *testing.T) {
@@ -80,5 +99,20 @@ func TestMapReceiptRead(t *testing.T) {
 	}
 	if evs[0].Data.(model.StatusData).Status != "read" {
 		t.Fatalf("status: %+v", evs[0].Data)
+	}
+	if evs[1].Data.(model.StatusData).ID != "B" || evs[1].Data.(model.StatusData).Status != "read" {
+		t.Fatalf("evs[1]: %+v", evs[1].Data)
+	}
+}
+
+func TestMapReceiptUnsupportedTypeReturnsNil(t *testing.T) {
+	evt := &events.Receipt{
+		MessageSource: types.MessageSource{Chat: types.NewJID("5511888888888", types.DefaultUserServer)},
+		MessageIDs:    []types.MessageID{"A"},
+		Type:          types.ReceiptTypeSender,
+	}
+	evs := MapReceipt("inst", evt)
+	if len(evs) != 0 {
+		t.Fatalf("evs: %+v", evs)
 	}
 }
