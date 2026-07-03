@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -73,6 +75,10 @@ func New(d Deps) *http.Server {
 				writeErr(w, 422, "invalid_body", "name and webhookUrl are required")
 				return
 			}
+			if !validWebhookURL(body.WebhookURL) {
+				writeErr(w, 422, "invalid_body", "webhookUrl must be a valid http(s) URL")
+				return
+			}
 			inst, err := d.Manager.Create(req.Context(), body.Name, body.WebhookURL)
 			if err != nil {
 				mapErr(w, err)
@@ -133,6 +139,10 @@ func New(d Deps) *http.Server {
 			}
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.WebhookURL == "" {
 				writeErr(w, 422, "invalid_body", "webhookUrl is required")
+				return
+			}
+			if !validWebhookURL(body.WebhookURL) {
+				writeErr(w, 422, "invalid_body", "webhookUrl must be a valid http(s) URL")
 				return
 			}
 			if err := d.Manager.SetWebhook(req.Context(), chi.URLParam(req, "name"), body.WebhookURL); err != nil {
@@ -239,6 +249,20 @@ func New(d Deps) *http.Server {
 	return &http.Server{Addr: ":" + d.Port, Handler: r}
 }
 
+// validWebhookURL reports whether s parses as an absolute http(s) URL.
+func validWebhookURL(s string) bool {
+	u, err := url.ParseRequestURI(s)
+	if err != nil {
+		return false
+	}
+	return u.Scheme == "http" || u.Scheme == "https"
+}
+
+// mediaFetchClient bounds how long the server waits on a caller-supplied
+// media URL before giving up, so a slow/unresponsive host can't hang a
+// request indefinitely.
+var mediaFetchClient = &http.Client{Timeout: 30 * time.Second}
+
 // loadPayload resolves exactly-one-of base64|url into raw bytes.
 func loadPayload(b64, url string) (data []byte, errCode, errMsg string) {
 	switch {
@@ -251,7 +275,7 @@ func loadPayload(b64, url string) (data []byte, errCode, errMsg string) {
 		}
 		return d, "", ""
 	case url != "":
-		resp, err := http.Get(url)
+		resp, err := mediaFetchClient.Get(url)
 		if err != nil {
 			return nil, "url_fetch_failed", err.Error()
 		}
