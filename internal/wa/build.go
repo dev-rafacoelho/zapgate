@@ -1,0 +1,80 @@
+package wa
+
+import (
+	"fmt"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/zapprobr/zapgate/internal/model"
+)
+
+// BuildText builds a plain text message, or a quoted (extended) text message
+// when quotedID is non-empty.
+func BuildText(text, quotedID string) *waE2E.Message {
+	if quotedID == "" {
+		return &waE2E.Message{Conversation: proto.String(text)}
+	}
+	return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+		Text: proto.String(text),
+		ContextInfo: &waE2E.ContextInfo{
+			StanzaID:      proto.String(quotedID),
+			QuotedMessage: &waE2E.Message{Conversation: proto.String("")},
+		},
+	}}
+}
+
+// UploadKind maps a mediaType string to the whatsmeow.MediaType used for upload.
+func UploadKind(mediaType string) (whatsmeow.MediaType, error) {
+	switch mediaType {
+	case "image":
+		return whatsmeow.MediaImage, nil
+	case "video":
+		return whatsmeow.MediaVideo, nil
+	case "document":
+		return whatsmeow.MediaDocument, nil
+	default:
+		return "", fmt.Errorf("%w: mediaType must be image|video|document", model.ErrBadRequest)
+	}
+}
+
+// BuildMedia builds an image, video or document message from an upload response.
+func BuildMedia(up whatsmeow.UploadResponse, mediaType, mimeType, caption, fileName string) (*waE2E.Message, error) {
+	switch mediaType {
+	case "image":
+		return &waE2E.Message{ImageMessage: &waE2E.ImageMessage{
+			URL: proto.String(up.URL), DirectPath: proto.String(up.DirectPath),
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256,
+			FileLength: proto.Uint64(up.FileLength), Mimetype: proto.String(mimeType),
+			Caption: proto.String(caption),
+		}}, nil
+	case "video":
+		return &waE2E.Message{VideoMessage: &waE2E.VideoMessage{
+			URL: proto.String(up.URL), DirectPath: proto.String(up.DirectPath),
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256,
+			FileLength: proto.Uint64(up.FileLength), Mimetype: proto.String(mimeType),
+			Caption: proto.String(caption),
+		}}, nil
+	case "document":
+		return &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{
+			URL: proto.String(up.URL), DirectPath: proto.String(up.DirectPath),
+			MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256,
+			FileLength: proto.Uint64(up.FileLength), Mimetype: proto.String(mimeType),
+			FileName: proto.String(fileName), Caption: proto.String(caption),
+		}}, nil
+	default:
+		return nil, fmt.Errorf("%w: mediaType must be image|video|document", model.ErrBadRequest)
+	}
+}
+
+// BuildAudio builds a PTT (push-to-talk) voice note message encoded as ogg/opus.
+func BuildAudio(up whatsmeow.UploadResponse) *waE2E.Message {
+	return &waE2E.Message{AudioMessage: &waE2E.AudioMessage{
+		URL: proto.String(up.URL), DirectPath: proto.String(up.DirectPath),
+		MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256,
+		FileLength: proto.Uint64(up.FileLength),
+		Mimetype:   proto.String("audio/ogg; codecs=opus"),
+		PTT:        proto.Bool(true),
+	}}
+}
