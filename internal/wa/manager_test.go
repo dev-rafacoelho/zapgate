@@ -211,3 +211,33 @@ func TestCheckNumberUnknownInstance(t *testing.T) {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
 }
+
+func TestGroupsNotConnected(t *testing.T) {
+	m := newTestManager()
+	m.sessions["a"] = &session{status: model.StatusQRPending}
+	if _, err := m.Groups(t.Context(), "a"); !errors.Is(err, model.ErrNotConnected) {
+		t.Fatalf("want ErrNotConnected, got %v", err)
+	}
+}
+
+func TestGroupsUnknownInstance(t *testing.T) {
+	m := newTestManager()
+	if _, err := m.Groups(t.Context(), "ghost"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestGroupInfoNotConnected(t *testing.T) {
+	m := newTestManager()
+	m.sessions["a"] = &session{status: model.StatusQRPending}
+	if _, err := m.GroupInfo(t.Context(), "a", "123456@g.us"); !errors.Is(err, model.ErrNotConnected) {
+		t.Fatalf("want ErrNotConnected, got %v", err)
+	}
+}
+
+func TestGroupInfoUnknownInstance(t *testing.T) {
+	m := newTestManager()
+	if _, err := m.GroupInfo(t.Context(), "ghost", "123456@g.us"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}

@@ -125,6 +125,28 @@ func (f *fakeManager) CheckNumber(_ context.Context, name, number string) (model
 	}
 	return model.NumberCheck{Query: number, Exists: true, JID: number + "@s.whatsapp.net"}, nil
 }
+func (f *fakeManager) Groups(_ context.Context, name string) ([]model.Group, error) {
+	return []model.Group{{
+		JID:  "123456@g.us",
+		Name: "Familia",
+		Participants: []model.GroupParticipant{
+			{JID: "5511999999999@s.whatsapp.net", IsAdmin: true},
+		},
+	}}, nil
+}
+func (f *fakeManager) GroupInfo(_ context.Context, name, jid string) (model.Group, error) {
+	if jid == "ghost@g.us" {
+		return model.Group{}, model.ErrNotFound
+	}
+	return model.Group{
+		JID:  jid,
+		Name: "Familia",
+		Participants: []model.GroupParticipant{
+			{JID: "5511999999999@s.whatsapp.net", IsAdmin: true},
+			{JID: "5511988888888@s.whatsapp.net"},
+		},
+	}, nil
+}
 
 func newTestServer() (*fakeManager, *httptest.Server) {
 	fm := &fakeManager{instances: map[string]model.Instance{}}
@@ -570,6 +592,45 @@ func TestCheckNumberRoute(t *testing.T) {
 	rec, body = do(t, ts, "GET", "/instances/a/check/000", "secret", nil)
 	if rec.Code != 200 || body["exists"] != false {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestGroupsRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, _ := do(t, ts, "GET", "/instances/a/groups", "secret", nil)
+	if rec.Code != 200 {
+		t.Fatalf("want 200, got %d: %s", rec.Code, rec.Body)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("bad body: %s", rec.Body)
+	}
+	if len(list) != 1 || list[0]["jid"] != "123456@g.us" || list[0]["name"] != "Familia" {
+		t.Fatalf("unexpected groups: %v", list)
+	}
+	parts, ok := list[0]["participants"].([]any)
+	if !ok || len(parts) != 1 {
+		t.Fatalf("unexpected participants: %v", list[0]["participants"])
+	}
+}
+
+func TestGroupInfoRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "GET", "/instances/a/groups/123456@g.us", "secret", nil)
+	if rec.Code != 200 || body["jid"] != "123456@g.us" || body["name"] != "Familia" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+	parts, ok := body["participants"].([]any)
+	if !ok || len(parts) != 2 {
+		t.Fatalf("unexpected participants: %v", body["participants"])
+	}
+	rec, body = do(t, ts, "GET", "/instances/a/groups/ghost@g.us", "secret", nil)
+	if rec.Code != 404 || body["error"].(map[string]any)["code"] != "not_found" {
+		t.Fatalf("want 404 not_found, got %d: %s", rec.Code, rec.Body)
 	}
 }
 

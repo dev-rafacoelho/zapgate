@@ -730,6 +730,73 @@ func (m *Manager) CheckNumber(ctx context.Context, name, number string) (model.N
 	return out, nil
 }
 
+// --- groups ---
+
+// toModelGroup maps a whatsmeow group info struct to the public model.Group
+// representation. Participants is always a non-nil slice, even when g has
+// none.
+func toModelGroup(g *types.GroupInfo) model.Group {
+	participants := make([]model.GroupParticipant, 0, len(g.Participants))
+	for _, p := range g.Participants {
+		participants = append(participants, model.GroupParticipant{
+			JID:          p.JID.String(),
+			IsAdmin:      p.IsAdmin,
+			IsSuperAdmin: p.IsSuperAdmin,
+		})
+	}
+	out := model.Group{
+		JID:          g.JID.String(),
+		Name:         g.Name,
+		Topic:        g.Topic,
+		Owner:        g.OwnerJID.String(),
+		Participants: participants,
+	}
+	if !g.GroupCreated.IsZero() {
+		out.Created = g.GroupCreated.Unix()
+	}
+	return out
+}
+
+// Groups returns every group the instance's account currently participates
+// in.
+func (m *Manager) Groups(ctx context.Context, name string) ([]model.Group, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := client.GetJoinedGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]model.Group, 0, len(groups))
+	for _, g := range groups {
+		out = append(out, toModelGroup(g))
+	}
+	return out, nil
+}
+
+// GroupInfo returns metadata and the participant list for a single group.
+// Returns model.ErrNotFound if the group does not exist or the account is
+// not (or no longer) a participant.
+func (m *Manager) GroupInfo(ctx context.Context, name, jid string) (model.Group, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return model.Group{}, err
+	}
+	target, err := ToJID(jid)
+	if err != nil {
+		return model.Group{}, err
+	}
+	g, err := client.GetGroupInfo(ctx, target)
+	if err != nil {
+		if errors.Is(err, whatsmeow.ErrGroupNotFound) || errors.Is(err, whatsmeow.ErrNotInGroup) {
+			return model.Group{}, model.ErrNotFound
+		}
+		return model.Group{}, err
+	}
+	return toModelGroup(g), nil
+}
+
 // --- ops ---
 
 func (m *Manager) Health() (connected, total int) {

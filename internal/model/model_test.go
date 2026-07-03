@@ -37,6 +37,40 @@ func TestContactJSONShape(t *testing.T) {
 	}
 }
 
+func TestGroupJSONShape(t *testing.T) {
+	g := Group{
+		JID:  "123456@g.us",
+		Name: "Familia",
+		Participants: []GroupParticipant{
+			{JID: "5511999999999@s.whatsapp.net", IsAdmin: true},
+		},
+	}
+	b, _ := json.Marshal(g)
+	s := string(b)
+	for _, want := range []string{
+		`"jid":"123456@g.us"`, `"name":"Familia"`, `"participants":[{`,
+		`"jid":"5511999999999@s.whatsapp.net"`, `"isAdmin":true`, `"isSuperAdmin":false`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %s in %s", want, s)
+		}
+	}
+	for _, absent := range []string{`"topic"`, `"owner"`, `"created"`} {
+		if strings.Contains(s, absent) {
+			t.Fatalf("empty %s must be omitted: %s", absent, s)
+		}
+	}
+}
+
+func TestGroupJSONParticipantsAlwaysArray(t *testing.T) {
+	g := Group{JID: "123456@g.us", Participants: []GroupParticipant{}}
+	b, _ := json.Marshal(g)
+	s := string(b)
+	if !strings.Contains(s, `"participants":[]`) {
+		t.Fatalf("want participants as empty array, got %s", s)
+	}
+}
+
 func TestStatusConstantValues(t *testing.T) {
 	tests := []struct {
 		name string

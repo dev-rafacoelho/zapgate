@@ -165,6 +165,22 @@ curl -s http://localhost:8080/instances/cliente-abc/check/66997249228 -H "X-Api-
 
 Se `exists` for `false`, `jid` vem vazio — não tente enviar para esse número.
 
+### `GET /instances/{name}/groups`
+Lista os grupos dos quais a conta da instância participa atualmente. Retorna sempre um array, mesmo vazio.
+
+```bash
+curl -s http://localhost:8080/instances/cliente-abc/groups -H "X-Api-Key: $API_KEY"
+# [{"jid":"123456789@g.us","name":"Família","participants":[{"jid":"5511999999999@s.whatsapp.net","isAdmin":true,"isSuperAdmin":false}]}]
+```
+
+### `GET /instances/{name}/groups/{jid}`
+Retorna metadados e a lista de participantes de um grupo específico. 404 (`not_found`) se o grupo não existir ou a conta não fizer mais parte dele.
+
+```bash
+curl -s http://localhost:8080/instances/cliente-abc/groups/123456789@g.us -H "X-Api-Key: $API_KEY"
+# {"jid":"123456789@g.us","name":"Família","topic":"Grupo da família","owner":"5511999999999@s.whatsapp.net","created":1751545200,"participants":[{"jid":"5511999999999@s.whatsapp.net","isAdmin":true,"isSuperAdmin":false}]}
+```
+
 ## Webhooks (gateway → backend ZapPro)
 
 O gateway faz `POST` na `webhookUrl` cadastrada da instância, com o header `X-Api-Key` (para o backend validar a origem) e um envelope único:

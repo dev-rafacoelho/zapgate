@@ -120,6 +120,24 @@ type ProfilePicture struct {
 	ID  string `json:"id,omitempty"`
 }
 
+// GroupParticipant is a single member of a WhatsApp group chat.
+type GroupParticipant struct {
+	JID          string `json:"jid"`
+	IsAdmin      bool   `json:"isAdmin"`
+	IsSuperAdmin bool   `json:"isSuperAdmin"`
+}
+
+// Group describes a WhatsApp group chat: its identity, metadata, and current
+// member list. Participants is always a non-nil array, even when empty.
+type Group struct {
+	JID          string             `json:"jid"`
+	Name         string             `json:"name,omitempty"`
+	Topic        string             `json:"topic,omitempty"`
+	Owner        string             `json:"owner,omitempty"`
+	Created      int64              `json:"created,omitempty"` // unix seconds
+	Participants []GroupParticipant `json:"participants"`
+}
+
 var (
 	// ErrNotFound indicates the requested instance or resource does not exist.
 	ErrNotFound = errors.New("not found")

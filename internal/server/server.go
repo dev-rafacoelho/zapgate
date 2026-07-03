@@ -44,6 +44,8 @@ type Manager interface {
 	ProfilePicture(ctx context.Context, name, jid string) (model.ProfilePicture, error)
 	Contacts(ctx context.Context, name string) ([]model.Contact, error)
 	CheckNumber(ctx context.Context, name, number string) (model.NumberCheck, error)
+	Groups(ctx context.Context, name string) ([]model.Group, error)
+	GroupInfo(ctx context.Context, name, jid string) (model.Group, error)
 }
 
 type Deps struct {
@@ -431,6 +433,24 @@ func New(d Deps) *http.Server {
 				return
 			}
 			writeJSON(w, 200, res)
+		})
+
+		r.Get("/instances/{name}/groups", func(w http.ResponseWriter, req *http.Request) {
+			list, err := d.Manager.Groups(req.Context(), chi.URLParam(req, "name"))
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, list)
+		})
+
+		r.Get("/instances/{name}/groups/{jid}", func(w http.ResponseWriter, req *http.Request) {
+			g, err := d.Manager.GroupInfo(req.Context(), chi.URLParam(req, "name"), chi.URLParam(req, "jid"))
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, g)
 		})
 	})
 
