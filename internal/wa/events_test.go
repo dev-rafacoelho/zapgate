@@ -87,6 +87,22 @@ func TestMapImageReplyCarriesQuotedID(t *testing.T) {
 	}
 }
 
+func TestMapDeviceSentMessageUnwrapped(t *testing.T) {
+	evt := &events.Message{Info: msgInfo(true), Message: &waE2E.Message{
+		DeviceSentMessage: &waE2E.DeviceSentMessage{
+			Message: &waE2E.Message{Conversation: proto.String("eco")},
+		},
+	}}
+	e, _ := MapMessage("inst", evt)
+	if e.Event != "message.sent" {
+		t.Fatalf("want message.sent, got %s", e.Event)
+	}
+	d := e.Data.(model.MessageData)
+	if d.Type != "text" || d.Text != "eco" {
+		t.Fatalf("data: %+v", d)
+	}
+}
+
 func TestMapReceiptRead(t *testing.T) {
 	evt := &events.Receipt{
 		MessageSource: types.MessageSource{Chat: types.NewJID("5511888888888", types.DefaultUserServer)},

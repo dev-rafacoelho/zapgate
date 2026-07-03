@@ -25,6 +25,9 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 	}
 	var mk *model.MediaKeys
 	msg := evt.Message
+	if dsm := msg.GetDeviceSentMessage(); dsm.GetMessage() != nil {
+		msg = dsm.GetMessage()
+	}
 	switch {
 	case msg.GetConversation() != "":
 		d.Type, d.Text = "text", msg.GetConversation()
