@@ -28,6 +28,34 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 	if dsm := msg.GetDeviceSentMessage(); dsm.GetMessage() != nil {
 		msg = dsm.GetMessage()
 	}
+
+	name := "message.received"
+	if info.IsFromMe {
+		name = "message.sent"
+	}
+
+	if r := msg.GetReactionMessage(); r != nil {
+		return model.Event{Event: "message.reaction", Instance: instance, Timestamp: info.Timestamp.Unix(),
+			Data: model.ReactionData{
+				ID:         r.GetKey().GetID(),
+				From:       info.Sender.ToNonAD().String(),
+				SenderName: info.PushName,
+				Emoji:      r.GetText(),
+				FromMe:     info.IsFromMe,
+			}}, nil
+	}
+	if p := msg.GetProtocolMessage(); p != nil {
+		switch p.GetType() {
+		case waE2E.ProtocolMessage_REVOKE:
+			return model.Event{Event: "message.deleted", Instance: instance, Timestamp: info.Timestamp.Unix(),
+				Data: model.DeletedData{ID: p.GetKey().GetID(), From: info.Sender.ToNonAD().String()}}, nil
+		case waE2E.ProtocolMessage_MESSAGE_EDIT:
+			editedText := extractText(p.GetEditedMessage())
+			return model.Event{Event: "message.edited", Instance: instance, Timestamp: info.Timestamp.Unix(),
+				Data: model.EditedData{ID: p.GetKey().GetID(), From: info.Sender.ToNonAD().String(), Text: editedText}}, nil
+		}
+	}
+
 	switch {
 	case msg.GetConversation() != "":
 		d.Type, d.Text = "text", msg.GetConversation()
@@ -63,11 +91,21 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 	default:
 		d.Type = "other"
 	}
-	name := "message.received"
-	if info.IsFromMe {
-		name = "message.sent"
-	}
 	return model.Event{Event: name, Instance: instance, Timestamp: info.Timestamp.Unix(), Data: d}, mk
+}
+
+// extractText pulls the plain-text content out of a *waE2E.Message using the
+// same conversation/extended-text precedence as the normal message path.
+// Used for edited-message payloads, whose new content arrives as a nested
+// *waE2E.Message on ProtocolMessage.EditedMessage.
+func extractText(msg *waE2E.Message) string {
+	if msg == nil {
+		return ""
+	}
+	if c := msg.GetConversation(); c != "" {
+		return c
+	}
+	return msg.GetExtendedTextMessage().GetText()
 }
 
 // downloadable is the subset of getters shared by whatsmeow's media message
@@ -121,4 +159,39 @@ func MapReceipt(instance string, evt *events.Receipt) []model.Event {
 		})
 	}
 	return out
+}
+
+// jidStrings converts a slice of types.JID into their string representations,
+// for use in webhook payloads. Always returns a non-nil (possibly empty)
+// slice so the "omitempty" json tag can suppress it cleanly when unused.
+func jidStrings(jids []types.JID) []string {
+	if len(jids) == 0 {
+		return nil
+	}
+	out := make([]string, len(jids))
+	for i, j := range jids {
+		out[i] = j.String()
+	}
+	return out
+}
+
+// MapGroupInfo converts a whatsmeow group metadata/membership change event
+// into a "group.update" webhook Event. Only the fields that actually changed
+// in this update are populated; the backend should re-fetch full group info
+// via GET /groups/{jid} for anything not covered here.
+func MapGroupInfo(instance string, evt *events.GroupInfo) model.Event {
+	d := model.GroupUpdateData{
+		JID:     evt.JID.String(),
+		Join:    jidStrings(evt.Join),
+		Leave:   jidStrings(evt.Leave),
+		Promote: jidStrings(evt.Promote),
+		Demote:  jidStrings(evt.Demote),
+	}
+	if evt.Name != nil {
+		d.Name = evt.Name.Name
+	}
+	if evt.Topic != nil {
+		d.Topic = evt.Topic.Topic
+	}
+	return model.Event{Event: "group.update", Instance: instance, Timestamp: evt.Timestamp.Unix(), Data: d}
 }

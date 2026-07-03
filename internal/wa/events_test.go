@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -118,6 +119,111 @@ func TestMapReceiptRead(t *testing.T) {
 	}
 	if evs[1].Data.(model.StatusData).ID != "B" || evs[1].Data.(model.StatusData).Status != "read" {
 		t.Fatalf("evs[1]: %+v", evs[1].Data)
+	}
+}
+
+func TestMapReactionMessage(t *testing.T) {
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		ReactionMessage: &waE2E.ReactionMessage{
+			Key:  &waCommon.MessageKey{ID: proto.String("MSG1")},
+			Text: proto.String("👍"),
+		},
+	}}
+	e, mk := MapMessage("inst", evt)
+	if e.Event != "message.reaction" || e.Instance != "inst" {
+		t.Fatalf("envelope: %+v", e)
+	}
+	d := e.Data.(model.ReactionData)
+	if d.ID != "MSG1" || d.Emoji != "👍" || d.FromMe || d.SenderName != "Rafael" {
+		t.Fatalf("data: %+v", d)
+	}
+	if mk != nil {
+		t.Fatal("reaction must not produce media keys")
+	}
+}
+
+func TestMapReactionMessageRemovedEmojiStillEmits(t *testing.T) {
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		ReactionMessage: &waE2E.ReactionMessage{
+			Key:  &waCommon.MessageKey{ID: proto.String("MSG1")},
+			Text: proto.String(""),
+		},
+	}}
+	e, _ := MapMessage("inst", evt)
+	if e.Event != "message.reaction" {
+		t.Fatalf("want message.reaction, got %s", e.Event)
+	}
+	d := e.Data.(model.ReactionData)
+	if d.Emoji != "" {
+		t.Fatalf("expected empty emoji (removed reaction), got %+v", d)
+	}
+}
+
+func TestMapRevokedMessage(t *testing.T) {
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		ProtocolMessage: &waE2E.ProtocolMessage{
+			Type: waE2E.ProtocolMessage_REVOKE.Enum(),
+			Key:  &waCommon.MessageKey{ID: proto.String("MSG1")},
+		},
+	}}
+	e, mk := MapMessage("inst", evt)
+	if e.Event != "message.deleted" {
+		t.Fatalf("want message.deleted, got %s", e.Event)
+	}
+	d := e.Data.(model.DeletedData)
+	if d.ID != "MSG1" {
+		t.Fatalf("data: %+v", d)
+	}
+	if mk != nil {
+		t.Fatal("revoke must not produce media keys")
+	}
+}
+
+func TestMapEditedMessage(t *testing.T) {
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		ProtocolMessage: &waE2E.ProtocolMessage{
+			Type: waE2E.ProtocolMessage_MESSAGE_EDIT.Enum(),
+			Key:  &waCommon.MessageKey{ID: proto.String("MSG1")},
+			EditedMessage: &waE2E.Message{
+				Conversation: proto.String("texto editado"),
+			},
+		},
+	}}
+	e, mk := MapMessage("inst", evt)
+	if e.Event != "message.edited" {
+		t.Fatalf("want message.edited, got %s", e.Event)
+	}
+	d := e.Data.(model.EditedData)
+	if d.ID != "MSG1" || d.Text != "texto editado" {
+		t.Fatalf("data: %+v", d)
+	}
+	if mk != nil {
+		t.Fatal("edit must not produce media keys")
+	}
+}
+
+func TestMapGroupInfo(t *testing.T) {
+	evt := &events.GroupInfo{
+		JID:       types.NewJID("123456", types.GroupServer),
+		Timestamp: time.Unix(1751545200, 0),
+		Name:      &types.GroupName{Name: "Novo Nome"},
+		Topic:     &types.GroupTopic{Topic: "Novo Topico"},
+		Join:      []types.JID{types.NewJID("5511999999999", types.DefaultUserServer)},
+		Leave:     []types.JID{types.NewJID("5511888888888", types.DefaultUserServer)},
+	}
+	e := MapGroupInfo("inst", evt)
+	if e.Event != "group.update" || e.Instance != "inst" {
+		t.Fatalf("envelope: %+v", e)
+	}
+	d := e.Data.(model.GroupUpdateData)
+	if d.JID != "123456@g.us" || d.Name != "Novo Nome" || d.Topic != "Novo Topico" {
+		t.Fatalf("data: %+v", d)
+	}
+	if len(d.Join) != 1 || d.Join[0] != "5511999999999@s.whatsapp.net" {
+		t.Fatalf("join: %+v", d.Join)
+	}
+	if len(d.Leave) != 1 || d.Leave[0] != "5511888888888@s.whatsapp.net" {
+		t.Fatalf("leave: %+v", d.Leave)
 	}
 }
 

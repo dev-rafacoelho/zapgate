@@ -206,6 +206,15 @@ Mídia **não** vai inline no webhook — o backend baixa via `GET .../messages/
 | `connection.update` | `{status, phone?, reason?}` |
 | `qr.updated` | `{qr, png}` |
 
+### Eventos v2
+
+| Evento | `data` |
+|---|---|
+| `message.reaction` | `{id, from, senderName?, emoji, fromMe}` — `id` é o id da mensagem reagida; `emoji` vazio significa que a reação foi removida. |
+| `message.deleted` | `{id, from}` — mensagem apagada para todos ("apagar para todos" no WhatsApp). |
+| `message.edited` | `{id, from, text}` — `text` é o novo conteúdo da mensagem após a edição. |
+| `group.update` | `{jid, name?, topic?, join?, leave?, promote?, demote?}` — metadados ou participantes de um grupo mudaram; só os campos efetivamente alterados nesta atualização vêm preenchidos (`join`/`leave`/`promote`/`demote` são arrays de JIDs). Para o estado completo do grupo, o backend deve buscar `GET /instances/{name}/groups/{jid}`. |
+
 ## Retry de webhook
 
 O dispatcher entrega cada evento em ordem por instância (instâncias não bloqueiam umas às outras) e tenta a entrega até **3 vezes**: uma tentativa imediata e, se falhar (erro de rede ou status HTTP fora de 2xx), mais duas tentativas com espera de **1s** antes da segunda e **5s** antes da terceira. Após a terceira falha, o evento é descartado e um log de erro é emitido — não há persistência em disco da fila, então eventos não entregues se perdem em um restart do container (limitação aceita para o MVP; mitigada pelo *graceful shutdown*, que drena as filas por até 10s antes de encerrar o processo).

@@ -224,6 +224,8 @@ func (m *Manager) handleEvent(s *session, raw any) {
 		for _, e := range MapReceipt(s.name, evt) {
 			m.emit(s, e)
 		}
+	case *events.GroupInfo:
+		m.emit(s, MapGroupInfo(s.name, evt))
 	}
 }
 

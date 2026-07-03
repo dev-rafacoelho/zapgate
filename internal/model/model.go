@@ -64,6 +64,30 @@ type MessageData struct {
 	Timestamp  int64      `json:"timestamp"`
 }
 
+// ReactionData is the event payload for a reaction added to (or removed from)
+// a message. Emoji is empty when the reaction was removed.
+type ReactionData struct {
+	ID         string `json:"id"`
+	From       string `json:"from"`
+	SenderName string `json:"senderName,omitempty"`
+	Emoji      string `json:"emoji"`
+	FromMe     bool   `json:"fromMe"`
+}
+
+// DeletedData is the event payload for a message deleted for everyone
+// (WhatsApp's "revoke" protocol message).
+type DeletedData struct {
+	ID   string `json:"id"`
+	From string `json:"from"`
+}
+
+// EditedData is the event payload for a message edited after being sent.
+type EditedData struct {
+	ID   string `json:"id"`
+	From string `json:"from"`
+	Text string `json:"text"`
+}
+
 // StatusData is the event payload for a message delivery or read receipt update.
 type StatusData struct {
 	ID     string `json:"id"`
@@ -125,6 +149,20 @@ type GroupParticipant struct {
 	JID          string `json:"jid"`
 	IsAdmin      bool   `json:"isAdmin"`
 	IsSuperAdmin bool   `json:"isSuperAdmin"`
+}
+
+// GroupUpdateData is the event payload for a change in a group's metadata or
+// membership. Fields other than JID are only populated when that particular
+// aspect changed in this update; the backend should re-fetch full group info
+// via GET /groups/{jid} for anything not covered here.
+type GroupUpdateData struct {
+	JID     string   `json:"jid"`
+	Name    string   `json:"name,omitempty"`
+	Topic   string   `json:"topic,omitempty"`
+	Join    []string `json:"join,omitempty"`
+	Leave   []string `json:"leave,omitempty"`
+	Promote []string `json:"promote,omitempty"`
+	Demote  []string `json:"demote,omitempty"`
 }
 
 // Group describes a WhatsApp group chat: its identity, metadata, and current
