@@ -101,6 +101,10 @@ func (d *Dispatcher) deliver(instance string, j job) {
 
 func (d *Dispatcher) Shutdown(ctx context.Context) {
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return
+	}
 	d.closed = true
 	for _, q := range d.queues {
 		close(q)

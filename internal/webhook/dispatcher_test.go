@@ -110,3 +110,37 @@ func TestEnqueueDuringShutdownDoesNotPanic(t *testing.T) {
 
 	wg.Wait()
 }
+
+// TestShutdownTwiceDoesNotPanic verifies that Shutdown is idempotent.
+// Calling Shutdown twice sequentially and concurrently must not panic.
+func TestShutdownTwiceDoesNotPanic(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+	}))
+	defer ts.Close()
+
+	d := New("k", WithSleep(func(time.Duration) {}))
+	d.Enqueue("inst1", ts.URL, model.Event{Event: "test", Instance: "inst1"})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// First call to Shutdown
+	d.Shutdown(ctx)
+
+	// Second call to Shutdown sequentially
+	d.Shutdown(ctx)
+
+	// Concurrent calls to Shutdown from multiple goroutines
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		d.Shutdown(ctx)
+	}()
+	go func() {
+		defer wg.Done()
+		d.Shutdown(ctx)
+	}()
+	wg.Wait()
+}
