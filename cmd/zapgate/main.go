@@ -44,36 +44,73 @@ func main() {
 	}
 	mgr.BootReconnect(ctx)
 
-	// daily purge of expired media keys
+	// daily purge of expired media keys; ticker + done channel so the
+	// goroutine exits deterministically on shutdown instead of leaking.
+	purgeDone := make(chan struct{})
 	go func() {
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
 		for {
-			time.Sleep(24 * time.Hour)
-			if n, err := st.PurgeOldMediaKeys(context.Background()); err != nil {
-				slog.Error("purge media keys", "err", err)
-			} else if n > 0 {
-				slog.Info("purged media keys", "count", n)
+			select {
+			case <-ticker.C:
+				if n, err := st.PurgeOldMediaKeys(context.Background()); err != nil {
+					slog.Error("purge media keys", "err", err)
+				} else if n > 0 {
+					slog.Info("purged media keys", "count", n)
+				}
+			case <-purgeDone:
+				return
 			}
 		}
 	}()
 
 	srv := server.New(server.Deps{APIKey: cfg.APIKey, Manager: mgr, Port: cfg.Port})
+	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("zapgate listening", "port", cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			slog.Error("http server", "err", err)
-			os.Exit(1)
+			errCh <- err
 		}
 	}()
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	<-stop
-	slog.Info("shutting down")
+
+	// Wait for either an OS shutdown signal or a fatal server error. Either
+	// way we run the same graceful shutdown sequence below (so defers,
+	// webhook draining, and client disconnects always happen); we only
+	// os.Exit(1) afterwards if we got here via a server error.
+	fatal := false
+	select {
+	case <-stop:
+		slog.Info("shutting down")
+	case err := <-errCh:
+		slog.Error("http server", "err", err)
+		fatal = true
+	}
+
+	close(purgeDone)
 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutCtx)
 	disp.Shutdown(shutCtx) // drain webhook queues (up to remaining timeout)
-	mgr.Shutdown()         // disconnect whatsmeow clients cleanly
+
+	// mgr.Shutdown() disconnects whatsmeow clients cleanly; bound it so a
+	// stuck client can't hang the process shutdown indefinitely.
+	mgrDone := make(chan struct{})
+	go func() {
+		mgr.Shutdown()
+		close(mgrDone)
+	}()
+	select {
+	case <-mgrDone:
+	case <-time.After(10 * time.Second):
+		slog.Warn("manager shutdown timed out")
+	}
+
 	slog.Info("bye")
+	if fatal {
+		os.Exit(1)
+	}
 }
