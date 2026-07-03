@@ -35,6 +35,10 @@ type Manager interface {
 	SendAudio(ctx context.Context, name, to string, data []byte) (model.SendResult, error)
 	SendSticker(ctx context.Context, name, to string, data []byte) (model.SendResult, error)
 	Media(ctx context.Context, name, messageID string) ([]byte, string, string, error)
+	SendReaction(ctx context.Context, name, to, messageId string, fromMe bool, participant, emoji string) (model.SendResult, error)
+	RevokeMessage(ctx context.Context, name, to, messageId string, fromMe bool, participant string) (model.SendResult, error)
+	EditMessage(ctx context.Context, name, to, messageId, text string) (model.SendResult, error)
+	SendContact(ctx context.Context, name, to, contactName, contactPhone string) (model.SendResult, error)
 }
 
 type Deps struct {
@@ -277,6 +281,84 @@ func New(d Deps) *http.Server {
 			}
 			w.WriteHeader(200)
 			_, _ = w.Write(data)
+		})
+
+		r.Post("/instances/{name}/messages/reaction", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				To          string `json:"to"`
+				MessageID   string `json:"messageId"`
+				FromMe      bool   `json:"fromMe"`
+				Participant string `json:"participant"`
+				Emoji       string `json:"emoji"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.To == "" || body.MessageID == "" {
+				writeErr(w, 422, "invalid_body", "to and messageId are required")
+				return
+			}
+			res, err := d.Manager.SendReaction(req.Context(), chi.URLParam(req, "name"),
+				body.To, body.MessageID, body.FromMe, body.Participant, body.Emoji)
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, res)
+		})
+
+		r.Post("/instances/{name}/messages/{messageId}/revoke", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				To          string `json:"to"`
+				FromMe      bool   `json:"fromMe"`
+				Participant string `json:"participant"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.To == "" {
+				writeErr(w, 422, "invalid_body", "to is required")
+				return
+			}
+			res, err := d.Manager.RevokeMessage(req.Context(), chi.URLParam(req, "name"),
+				body.To, chi.URLParam(req, "messageId"), body.FromMe, body.Participant)
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, res)
+		})
+
+		r.Patch("/instances/{name}/messages/{messageId}", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				To   string `json:"to"`
+				Text string `json:"text"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.To == "" || body.Text == "" {
+				writeErr(w, 422, "invalid_body", "to and text are required")
+				return
+			}
+			res, err := d.Manager.EditMessage(req.Context(), chi.URLParam(req, "name"),
+				body.To, chi.URLParam(req, "messageId"), body.Text)
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, res)
+		})
+
+		r.Post("/instances/{name}/messages/contact", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				To           string `json:"to"`
+				ContactName  string `json:"contactName"`
+				ContactPhone string `json:"contactPhone"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil ||
+				body.To == "" || body.ContactName == "" || body.ContactPhone == "" {
+				writeErr(w, 422, "invalid_body", "to, contactName and contactPhone are required")
+				return
+			}
+			res, err := d.Manager.SendContact(req.Context(), chi.URLParam(req, "name"),
+				body.To, body.ContactName, body.ContactPhone)
+			if err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, res)
 		})
 	})
 

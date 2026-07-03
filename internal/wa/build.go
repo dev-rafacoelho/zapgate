@@ -2,6 +2,7 @@ package wa
 
 import (
 	"fmt"
+	"strings"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -76,6 +77,21 @@ func BuildAudio(up whatsmeow.UploadResponse) *waE2E.Message {
 		FileLength: proto.Uint64(up.FileLength),
 		Mimetype:   proto.String("audio/ogg; codecs=opus"),
 		PTT:        proto.Bool(true),
+	}}
+}
+
+// BuildContact builds a contact-card (vCard 3.0) message.
+func BuildContact(displayName, phone string) *waE2E.Message {
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, phone)
+	vcard := fmt.Sprintf("BEGIN:VCARD\nVERSION:3.0\nFN:%s\nTEL;type=CELL;waid=%s:%s\nEND:VCARD", displayName, digits, phone)
+	return &waE2E.Message{ContactMessage: &waE2E.ContactMessage{
+		DisplayName: proto.String(displayName),
+		Vcard:       proto.String(vcard),
 	}}
 }
 

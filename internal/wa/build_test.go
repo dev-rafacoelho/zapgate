@@ -1,6 +1,7 @@
 package wa
 
 import (
+	"strings"
 	"testing"
 
 	"go.mau.fi/whatsmeow"
@@ -85,6 +86,17 @@ func TestBuildAudioIsPTT(t *testing.T) {
 	m := BuildAudio(whatsmeow.UploadResponse{URL: "u"})
 	if !m.GetAudioMessage().GetPTT() || m.GetAudioMessage().GetMimetype() != "audio/ogg; codecs=opus" {
 		t.Fatalf("bad audio: %v", m)
+	}
+}
+
+func TestBuildContact(t *testing.T) {
+	m := BuildContact("Jane Doe", "+55 (11) 99999-9999")
+	c := m.GetContactMessage()
+	if c.GetDisplayName() != "Jane Doe" {
+		t.Fatalf("bad display name: %v", m)
+	}
+	if !strings.Contains(c.GetVcard(), "FN:Jane Doe") || !strings.Contains(c.GetVcard(), "+55 (11) 99999-9999") {
+		t.Fatalf("bad vcard: %q", c.GetVcard())
 	}
 }
 

@@ -71,6 +71,30 @@ func (f *fakeManager) Media(_ context.Context, name, id string) ([]byte, string,
 	}
 	return []byte("bytes"), "image/jpeg", "f.jpg", nil
 }
+func (f *fakeManager) SendReaction(_ context.Context, name, to, messageId string, fromMe bool, participant, emoji string) (model.SendResult, error) {
+	if name == "off" {
+		return model.SendResult{}, model.ErrNotConnected
+	}
+	return model.SendResult{ID: "REACT1", Timestamp: 42}, nil
+}
+func (f *fakeManager) RevokeMessage(_ context.Context, name, to, messageId string, fromMe bool, participant string) (model.SendResult, error) {
+	if name == "off" {
+		return model.SendResult{}, model.ErrNotConnected
+	}
+	return model.SendResult{ID: "REVOKE1", Timestamp: 42}, nil
+}
+func (f *fakeManager) EditMessage(_ context.Context, name, to, messageId, text string) (model.SendResult, error) {
+	if name == "off" {
+		return model.SendResult{}, model.ErrNotConnected
+	}
+	return model.SendResult{ID: "EDIT1", Timestamp: 42}, nil
+}
+func (f *fakeManager) SendContact(_ context.Context, name, to, contactName, contactPhone string) (model.SendResult, error) {
+	if name == "off" {
+		return model.SendResult{}, model.ErrNotConnected
+	}
+	return model.SendResult{ID: "CONTACT1", Timestamp: 42}, nil
+}
 
 func newTestServer() (*fakeManager, *httptest.Server) {
 	fm := &fakeManager{instances: map[string]model.Instance{}}
@@ -362,6 +386,69 @@ func TestSendMediaRoute(t *testing.T) {
 		map[string]string{"to": "5511999999999", "mediaType": "image", "base64": "not-valid-base64!!"})
 	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_base64" {
 		t.Fatalf("want 422 invalid_base64, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSendReactionRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "POST", "/instances/a/messages/reaction", "secret",
+		map[string]string{"to": "5511999999999", "messageId": "MSGID", "emoji": "👍"})
+	if rec.Code != 200 || body["id"] != "REACT1" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances/a/messages/reaction", "secret",
+		map[string]string{"messageId": "MSGID"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for missing to, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRevokeMessageRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "POST", "/instances/a/messages/MSGID/revoke", "secret",
+		map[string]string{"to": "5511999999999"})
+	if rec.Code != 200 || body["id"] != "REVOKE1" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances/a/messages/MSGID/revoke", "secret", map[string]string{})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for missing to, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestEditMessageRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "PATCH", "/instances/a/messages/MSGID", "secret",
+		map[string]string{"to": "5511999999999", "text": "novo texto"})
+	if rec.Code != 200 || body["id"] != "EDIT1" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "PATCH", "/instances/a/messages/MSGID", "secret",
+		map[string]string{"to": "5511999999999"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for missing text, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSendContactRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "POST", "/instances/a/messages/contact", "secret",
+		map[string]string{"to": "5511999999999", "contactName": "Jane Doe", "contactPhone": "5511988888888"})
+	if rec.Code != 200 || body["id"] != "CONTACT1" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances/a/messages/contact", "secret",
+		map[string]string{"to": "5511999999999", "contactName": "Jane Doe"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for missing contactPhone, got %d: %s", rec.Code, rec.Body)
 	}
 }
 

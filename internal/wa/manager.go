@@ -472,6 +472,93 @@ func (m *Manager) SendSticker(ctx context.Context, name, to string, webp []byte)
 	return model.SendResult{ID: string(resp.ID), Timestamp: resp.Timestamp.Unix()}, nil
 }
 
+// resolveSender resolves the chat JID for `to` and the sender JID to use when
+// building a reaction or revoke message: the client's own JID when fromMe,
+// the given participant when set (group messages sent by someone else), or
+// the chat JID itself (1:1 chats).
+func resolveSender(client *whatsmeow.Client, to string, fromMe bool, participant string) (chat, sender types.JID, err error) {
+	chat, err = ToJID(to)
+	if err != nil {
+		return types.JID{}, types.JID{}, err
+	}
+	switch {
+	case fromMe:
+		sender = client.Store.ID.ToNonAD()
+	case participant != "":
+		sender, err = ToJID(participant)
+		if err != nil {
+			return types.JID{}, types.JID{}, err
+		}
+	default:
+		sender = chat
+	}
+	return chat, sender, nil
+}
+
+func (m *Manager) SendReaction(ctx context.Context, name, to, messageId string, fromMe bool, participant, emoji string) (model.SendResult, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	chat, sender, err := resolveSender(client, to, fromMe, participant)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	resp, err := client.SendMessage(ctx, chat, client.BuildReaction(chat, sender, types.MessageID(messageId), emoji))
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	return model.SendResult{ID: string(resp.ID), Timestamp: resp.Timestamp.Unix()}, nil
+}
+
+func (m *Manager) RevokeMessage(ctx context.Context, name, to, messageId string, fromMe bool, participant string) (model.SendResult, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	chat, sender, err := resolveSender(client, to, fromMe, participant)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	resp, err := client.SendMessage(ctx, chat, client.BuildRevoke(chat, sender, types.MessageID(messageId)))
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	return model.SendResult{ID: string(resp.ID), Timestamp: resp.Timestamp.Unix()}, nil
+}
+
+func (m *Manager) EditMessage(ctx context.Context, name, to, messageId, text string) (model.SendResult, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	chat, err := ToJID(to)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	resp, err := client.SendMessage(ctx, chat, client.BuildEdit(chat, types.MessageID(messageId), BuildText(text, "")))
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	return model.SendResult{ID: string(resp.ID), Timestamp: resp.Timestamp.Unix()}, nil
+}
+
+func (m *Manager) SendContact(ctx context.Context, name, to, contactName, contactPhone string) (model.SendResult, error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	jid, err := ToJID(to)
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	resp, err := client.SendMessage(ctx, jid, BuildContact(contactName, contactPhone))
+	if err != nil {
+		return model.SendResult{}, err
+	}
+	return model.SendResult{ID: string(resp.ID), Timestamp: resp.Timestamp.Unix()}, nil
+}
+
 // --- media download ---
 
 var mediaTypeMap = map[string]whatsmeow.MediaType{
