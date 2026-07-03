@@ -20,7 +20,9 @@ func testStore(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = s.pool.Exec(context.Background(), `DELETE FROM media_keys; DELETE FROM instances`)
+		if _, err := s.pool.Exec(context.Background(), `DELETE FROM media_keys; DELETE FROM instances`); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
 		s.Close()
 	})
 	return s
@@ -83,5 +85,78 @@ func TestMediaKeysRoundTrip(t *testing.T) {
 	}
 	if got.MimeType != "image/png" || got.FileLength != 20 {
 		t.Fatalf("upsert failed: got MimeType=%s (want image/png), FileLength=%d (want 20)", got.MimeType, got.FileLength)
+	}
+}
+
+func TestListInstances(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	if err := s.CreateInstance(ctx, "a", "http://hook-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateInstance(ctx, "b", "http://hook-b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetDeviceJID(ctx, "b", "5511@s.whatsapp.net"); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := s.ListInstances(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("want 2 rows, got %d: %+v", len(rows), rows)
+	}
+	byName := map[string]InstanceRow{}
+	for _, r := range rows {
+		byName[r.Name] = r
+	}
+	a, ok := byName["a"]
+	if !ok || a.WebhookURL != "http://hook-a" || a.DeviceJID != "" {
+		t.Fatalf("bad row a: %+v", a)
+	}
+	b, ok := byName["b"]
+	if !ok || b.WebhookURL != "http://hook-b" || b.DeviceJID != "5511@s.whatsapp.net" {
+		t.Fatalf("bad row b: %+v", b)
+	}
+}
+
+func TestPurgeOldMediaKeys(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	if err := s.CreateInstance(ctx, "a", "http://hook"); err != nil {
+		t.Fatal(err)
+	}
+
+	old := model.MediaKeys{MessageID: "old1", Instance: "a", DirectPath: "/v/old", MediaKey: []byte{1},
+		FileEncSHA256: []byte{2}, FileSHA256: []byte{3}, FileLength: 1, MediaType: "image",
+		MimeType: "image/jpeg", FileName: "old.jpg"}
+	if err := s.SaveMediaKeys(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	fresh := model.MediaKeys{MessageID: "fresh1", Instance: "a", DirectPath: "/v/fresh", MediaKey: []byte{1},
+		FileEncSHA256: []byte{2}, FileSHA256: []byte{3}, FileLength: 1, MediaType: "image",
+		MimeType: "image/jpeg", FileName: "fresh.jpg"}
+	if err := s.SaveMediaKeys(ctx, fresh); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.pool.Exec(ctx, `UPDATE media_keys SET created_at = now() - interval '31 days' WHERE message_id = 'old1'`); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := s.PurgeOldMediaKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n < 1 {
+		t.Fatalf("want purged count >= 1, got %d", n)
+	}
+	if _, err := s.GetMediaKeys(ctx, "a", "old1"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("expected old row gone, got %v", err)
+	}
+	if _, err := s.GetMediaKeys(ctx, "a", "fresh1"); err != nil {
+		t.Fatalf("expected fresh row to survive, got %v", err)
 	}
 }

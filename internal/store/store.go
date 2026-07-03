@@ -90,11 +90,19 @@ func (s *Store) SetDeviceJID(ctx context.Context, name, jid string) error {
 }
 
 func (s *Store) DeleteInstance(ctx context.Context, name string) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM media_keys WHERE instance=$1`, name); err != nil {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
 		return err
 	}
-	_, err := s.pool.Exec(ctx, `DELETE FROM instances WHERE name=$1`, name)
-	return err
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op once Commit succeeds
+
+	if _, err := tx.Exec(ctx, `DELETE FROM media_keys WHERE instance=$1`, name); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM instances WHERE name=$1`, name); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) SaveMediaKeys(ctx context.Context, mk model.MediaKeys) error {
