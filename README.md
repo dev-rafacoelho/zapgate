@@ -158,9 +158,11 @@ Verifica se um número está registrado no WhatsApp e retorna o JID canônico a 
 
 **Use esta rota antes de enviar para números brasileiros**: o 9º dígito móvel (o `9` extra depois do DDD) é uma fonte recorrente de erro — o mesmo número pode existir com ou sem esse dígito dependendo de como foi cadastrado na base do cliente. Em vez de adivinhar, resolva o JID correto chamando `check/{number}` primeiro e use o `jid` retornado como `to` nas rotas de envio.
 
+**O número deve incluir o código do país** (`55` para o Brasil) — sem ele, o resultado é incorreto silenciosamente. Ex.: `5566997249228` (com `55`) funciona e retorna o `jid` correto (com ou sem o 9º dígito); já `66997249228` **sem** o `55` é interpretado como um número da Tailândia (código `+66`) e falha. Sempre prefixe `55` para números BR antes de chamar `check/{number}` e envie usando o `jid` retornado.
+
 ```bash
-curl -s http://localhost:8080/instances/cliente-abc/check/66997249228 -H "X-Api-Key: $API_KEY"
-# {"query":"66997249228","exists":true,"jid":"66997249228@s.whatsapp.net"}
+curl -s http://localhost:8080/instances/cliente-abc/check/5566997249228 -H "X-Api-Key: $API_KEY"
+# {"query":"5566997249228","exists":true,"jid":"5566997249228@s.whatsapp.net"}
 ```
 
 Se `exists` for `false`, `jid` vem vazio — não tente enviar para esse número.
@@ -272,3 +274,28 @@ curl -s http://localhost:8080/health
 ```
 
 A imagem final (`alpine` + `ffmpeg` + `ca-certificates` + `tzdata`) roda o binário estático compilado com `CGO_ENABLED=0`.
+
+## Deploy no EasyPanel
+
+O `Dockerfile` empacota **só o app** (binário estático + `ffmpeg` + usuário não-root) — o Postgres é um serviço separado, não faz parte da imagem.
+
+**Passo 1 — Postgres.** Crie um serviço Postgres dedicado no EasyPanel (template Postgres deles). Anote o host interno, usuário e senha, e crie (ou confirme) o database (ex. `zapgate`).
+
+**Passo 2 — App.** Crie o App ZapGate apontando para o repositório GitHub `https://github.com/dev-rafacoelho/zapgate`, com build pelo `Dockerfile`. O EasyPanel builda sozinho a partir do repo, sem passos manuais adicionais.
+
+**Passo 3 — Variáveis de ambiente do App:**
+
+```
+DATABASE_URL=postgres://USUARIO:SENHA@HOST_INTERNO_DO_POSTGRES:5432/zapgate?sslmode=disable
+API_KEY=<chave forte>
+PORT=8080
+DEVICE_NAME=Birdly
+```
+
+`DATABASE_URL` deve apontar para o host interno do serviço Postgres criado no Passo 1 (não `localhost`). `API_KEY` é a mesma chave que o backend do ZapPro deve enviar no header `X-Api-Key`.
+
+Notas:
+
+- **Sem volume persistente**: a sessão do WhatsApp (credenciais de pareamento, chaves) fica inteiramente no Postgres — o container é stateless. Um redeploy não derruba o pareamento nem pede QR novo.
+- **Porta e health check**: exponha a porta `8080` e aponte o domínio do EasyPanel para ela. `GET /health` não exige autenticação e serve como health check do App.
+- **Webhook**: o `webhookUrl` cadastrado em cada instância (`POST /instances`) deve apontar para o backend do ZapPro, acessível pela rede interna/pública do EasyPanel a partir do container do ZapGate.
