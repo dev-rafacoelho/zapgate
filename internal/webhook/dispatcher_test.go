@@ -111,6 +111,19 @@ func TestEnqueueDuringShutdownDoesNotPanic(t *testing.T) {
 	wg.Wait()
 }
 
+// TestMalformedURLDroppedWithoutPanic guards against the panic that used to
+// happen when http.NewRequest failed on a malformed URL: req was nil, and the
+// next line dereferenced it (req.Header.Set), crashing the worker goroutine
+// and taking down the whole process. The fix checks err and drops the event
+// instead. If deliver regresses, this test panics and fails the run.
+func TestMalformedURLDroppedWithoutPanic(t *testing.T) {
+	d := New("k", WithSleep(func(time.Duration) {}))
+	d.Enqueue("a", "http://[::1]:namedport", model.Event{Event: "x", Instance: "a"})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	d.Shutdown(ctx)
+}
+
 // TestShutdownTwiceDoesNotPanic verifies that Shutdown is idempotent.
 // Calling Shutdown twice sequentially and concurrently must not panic.
 func TestShutdownTwiceDoesNotPanic(t *testing.T) {

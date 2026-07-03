@@ -85,7 +85,11 @@ func (d *Dispatcher) deliver(instance string, j job) {
 		if attempt > 0 {
 			d.sleep(retrySchedule[attempt-1])
 		}
-		req, _ := http.NewRequest("POST", j.url, bytes.NewReader(body))
+		req, err := http.NewRequest("POST", j.url, bytes.NewReader(body))
+		if err != nil {
+			slog.Error("webhook request build failed, dropping event", "instance", instance, "url", j.url, "err", err)
+			return
+		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Api-Key", d.apiKey)
 		resp, err := d.client.Do(req)
