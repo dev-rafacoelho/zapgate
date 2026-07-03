@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -74,4 +75,38 @@ func TestDropsAfterThreeFailures(t *testing.T) {
 	if calls.Load() != 3 {
 		t.Fatalf("want exactly 3 attempts, got %d", calls.Load())
 	}
+}
+
+// TestEnqueueDuringShutdownDoesNotPanic guards against the race where
+// Enqueue reads d.closed and grabs a queue reference while holding d.mu,
+// releases the lock, and then sends on that queue after Shutdown has
+// closed it. The fix keeps the send under d.mu, so this must never panic.
+func TestEnqueueDuringShutdownDoesNotPanic(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(200)
+	}))
+	defer ts.Close()
+
+	d := New("k", WithSleep(func(time.Duration) {}))
+
+	const goroutines = 50
+	const iterations = 20
+
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for g := 0; g < goroutines; g++ {
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				instance := fmt.Sprintf("inst-%d-%d", g, i)
+				d.Enqueue(instance, ts.URL, model.Event{Event: "x", Instance: instance})
+			}
+		}(g)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	d.Shutdown(ctx)
+
+	wg.Wait()
 }

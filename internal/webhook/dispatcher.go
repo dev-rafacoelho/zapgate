@@ -50,8 +50,8 @@ func New(apiKey string, opts ...Option) *Dispatcher {
 
 func (d *Dispatcher) Enqueue(instance, url string, evt model.Event) {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.closed {
-		d.mu.Unlock()
 		return
 	}
 	q, ok := d.queues[instance]
@@ -61,7 +61,6 @@ func (d *Dispatcher) Enqueue(instance, url string, evt model.Event) {
 		d.wg.Add(1)
 		go d.worker(instance, q)
 	}
-	d.mu.Unlock()
 	select {
 	case q <- job{url: url, evt: evt}:
 	default:
