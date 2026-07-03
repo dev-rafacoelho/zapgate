@@ -95,8 +95,11 @@ func TestBuildContact(t *testing.T) {
 	if c.GetDisplayName() != "Jane Doe" {
 		t.Fatalf("bad display name: %v", m)
 	}
-	if !strings.Contains(c.GetVcard(), "FN:Jane Doe") || !strings.Contains(c.GetVcard(), "+55 (11) 99999-9999") {
+	if !strings.Contains(c.GetVcard(), "FN:Jane Doe") {
 		t.Fatalf("bad vcard: %q", c.GetVcard())
+	}
+	if !strings.Contains(c.GetVcard(), "TEL;type=CELL;waid=5511999999999:+5511999999999") {
+		t.Fatalf("TEL not normalized to +digits: %q", c.GetVcard())
 	}
 }
 

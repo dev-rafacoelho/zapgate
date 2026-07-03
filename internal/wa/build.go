@@ -88,7 +88,8 @@ func BuildContact(displayName, phone string) *waE2E.Message {
 		}
 		return -1
 	}, phone)
-	vcard := fmt.Sprintf("BEGIN:VCARD\nVERSION:3.0\nFN:%s\nTEL;type=CELL;waid=%s:%s\nEND:VCARD", displayName, digits, phone)
+	normalizedPhone := "+" + digits
+	vcard := fmt.Sprintf("BEGIN:VCARD\nVERSION:3.0\nFN:%s\nTEL;type=CELL;waid=%s:%s\nEND:VCARD", displayName, digits, normalizedPhone)
 	return &waE2E.Message{ContactMessage: &waE2E.ContactMessage{
 		DisplayName: proto.String(displayName),
 		Vcard:       proto.String(vcard),
