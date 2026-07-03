@@ -25,9 +25,11 @@ func Open(ctx context.Context, databaseURL string) (*Store, error) {
 		return nil, err
 	}
 	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
 		return nil, err
 	}
 	if err := migrate(ctx, pool); err != nil {
+		pool.Close()
 		return nil, err
 	}
 	return &Store{pool: pool}, nil
@@ -99,7 +101,11 @@ func (s *Store) SaveMediaKeys(ctx context.Context, mk model.MediaKeys) error {
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO media_keys (instance, message_id, direct_path, media_key, file_enc_sha256, file_sha256, file_length, media_type, mime_type, file_name)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-		ON CONFLICT (instance, message_id) DO UPDATE SET direct_path=EXCLUDED.direct_path`,
+		ON CONFLICT (instance, message_id) DO UPDATE SET
+			direct_path=EXCLUDED.direct_path, media_key=EXCLUDED.media_key,
+			file_enc_sha256=EXCLUDED.file_enc_sha256, file_sha256=EXCLUDED.file_sha256,
+			file_length=EXCLUDED.file_length, media_type=EXCLUDED.media_type,
+			mime_type=EXCLUDED.mime_type, file_name=EXCLUDED.file_name`,
 		mk.Instance, mk.MessageID, mk.DirectPath, mk.MediaKey, mk.FileEncSHA256, mk.FileSHA256,
 		mk.FileLength, mk.MediaType, mk.MimeType, mk.FileName)
 	return err

@@ -70,4 +70,18 @@ func TestMediaKeysRoundTrip(t *testing.T) {
 	if _, err := s.GetMediaKeys(ctx, "a", "nope"); !errors.Is(err, model.ErrNotFound) {
 		t.Fatal("expected ErrNotFound")
 	}
+
+	// Test upsert: save same (instance, message_id) with different values
+	mk.MimeType = "image/png"
+	mk.FileLength = 20
+	if err := s.SaveMediaKeys(ctx, mk); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.GetMediaKeys(ctx, "a", "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MimeType != "image/png" || got.FileLength != 20 {
+		t.Fatalf("upsert failed: got MimeType=%s (want image/png), FileLength=%d (want 20)", got.MimeType, got.FileLength)
+	}
 }
