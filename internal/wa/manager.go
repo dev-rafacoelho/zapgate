@@ -186,7 +186,7 @@ func (m *Manager) handleEvent(s *session, raw any) {
 		s.mu.Unlock()
 		s.setStatus(model.StatusConnected)
 		if client.Store.ID != nil {
-			if err := m.store.SetDeviceJID(context.Background(), s.name, client.Store.ID.ToNonAD().String()); err != nil {
+			if err := m.store.SetDeviceJID(context.Background(), s.name, client.Store.ID.String()); err != nil {
 				slog.Error("save device jid", "instance", s.name, "err", err)
 			}
 		}
