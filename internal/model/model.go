@@ -5,15 +5,22 @@ import (
 	"time"
 )
 
+// Status is the connection lifecycle state of a WhatsApp instance.
 type Status string
 
 const (
+	// StatusDisconnected means the instance has no active connection and no
+	// reconnect attempt in progress.
 	StatusDisconnected Status = "disconnected"
-	StatusConnecting   Status = "connecting"
-	StatusQRPending    Status = "qr_pending"
-	StatusConnected    Status = "connected"
+	// StatusConnecting means a connect or reconnect attempt is in progress.
+	StatusConnecting Status = "connecting"
+	// StatusQRPending means the instance is waiting for a QR code to be scanned.
+	StatusQRPending Status = "qr_pending"
+	// StatusConnected means the instance has an active, authenticated session.
+	StatusConnected Status = "connected"
 )
 
+// Instance is the public representation of a WhatsApp session returned by the HTTP API.
 type Instance struct {
 	Name        string     `json:"name"`
 	WebhookURL  string     `json:"webhookUrl"`
@@ -22,11 +29,13 @@ type Instance struct {
 	ConnectedAt *time.Time `json:"connectedAt,omitempty"`
 }
 
+// SendResult is returned after a message has been accepted for sending.
 type SendResult struct {
 	ID        string `json:"id"`
 	Timestamp int64  `json:"timestamp"`
 }
 
+// Event is the envelope delivered to an instance's webhook URL for every notable occurrence.
 type Event struct {
 	Event     string `json:"event"`
 	Instance  string `json:"instance"`
@@ -34,12 +43,14 @@ type Event struct {
 	Data      any    `json:"data"`
 }
 
+// MediaInfo describes the media attachment carried by a MessageData event.
 type MediaInfo struct {
 	MimeType string `json:"mimeType"`
 	FileName string `json:"fileName,omitempty"`
 	Size     uint64 `json:"size"`
 }
 
+// MessageData is the event payload for an incoming or outgoing WhatsApp message.
 type MessageData struct {
 	ID         string     `json:"id"`
 	From       string     `json:"from"`
@@ -53,23 +64,27 @@ type MessageData struct {
 	Timestamp  int64      `json:"timestamp"`
 }
 
+// StatusData is the event payload for a message delivery or read receipt update.
 type StatusData struct {
 	ID     string `json:"id"`
 	To     string `json:"to"`
 	Status string `json:"status"` // delivered | read
 }
 
+// ConnectionData is the event payload for a connection state change.
 type ConnectionData struct {
 	Status Status `json:"status"`
 	Phone  string `json:"phone,omitempty"`
 	Reason string `json:"reason,omitempty"`
 }
 
+// QRData carries the pairing QR code as raw text plus a base64-encoded PNG rendering.
 type QRData struct {
 	QR  string `json:"qr"`
 	PNG string `json:"png"` // base64
 }
 
+// MediaKeys holds the decryption material needed to download a received message's media later.
 type MediaKeys struct {
 	MessageID     string
 	Instance      string
@@ -84,10 +99,16 @@ type MediaKeys struct {
 }
 
 var (
-	ErrNotFound        = errors.New("not found")
-	ErrAlreadyExists   = errors.New("already exists")
-	ErrNotConnected    = errors.New("instance not connected")
-	ErrNoQR            = errors.New("no qr pending")
+	// ErrNotFound indicates the requested instance or resource does not exist.
+	ErrNotFound = errors.New("not found")
+	// ErrAlreadyExists indicates an instance with the given name already exists.
+	ErrAlreadyExists = errors.New("already exists")
+	// ErrNotConnected indicates the instance has no active WhatsApp connection.
+	ErrNotConnected = errors.New("instance not connected")
+	// ErrNoQR indicates no QR code is currently pending for the instance.
+	ErrNoQR = errors.New("no qr pending")
+	// ErrAudioConversion indicates the audio payload could not be converted to ogg/opus.
 	ErrAudioConversion = errors.New("audio conversion failed")
-	ErrBadRequest      = errors.New("bad request")
+	// ErrBadRequest indicates the caller-supplied input was invalid.
+	ErrBadRequest = errors.New("bad request")
 )

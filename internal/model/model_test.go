@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -17,5 +18,37 @@ func TestEventJSONShape(t *testing.T) {
 	}
 	if strings.Contains(s, `"media"`) {
 		t.Fatalf("nil media must be omitted: %s", s)
+	}
+}
+
+func TestStatusConstantValues(t *testing.T) {
+	tests := []struct {
+		name string
+		got  Status
+		want string
+	}{
+		{"disconnected", StatusDisconnected, "disconnected"},
+		{"connecting", StatusConnecting, "connecting"},
+		{"qr_pending", StatusQRPending, "qr_pending"},
+		{"connected", StatusConnected, "connected"},
+	}
+	for _, tt := range tests {
+		if string(tt.got) != tt.want {
+			t.Errorf("%s: got %q, want %q", tt.name, tt.got, tt.want)
+		}
+	}
+}
+
+func TestSentinelErrorsAreDistinct(t *testing.T) {
+	errs := []error{ErrNotFound, ErrAlreadyExists, ErrNotConnected, ErrNoQR, ErrAudioConversion, ErrBadRequest}
+	for i := range errs {
+		for j := range errs {
+			if i == j {
+				continue
+			}
+			if errors.Is(errs[i], errs[j]) {
+				t.Fatalf("errs[%d] (%v) unexpectedly matches errs[%d] (%v)", i, errs[i], j, errs[j])
+			}
+		}
 	}
 }
