@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -58,7 +59,7 @@ func New(d Deps) *http.Server {
 	r.Group(func(r chi.Router) {
 		r.Use(func(next http.Handler) http.Handler {
 			return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				if req.Header.Get("X-Api-Key") != d.APIKey {
+				if subtle.ConstantTimeCompare([]byte(req.Header.Get("X-Api-Key")), []byte(d.APIKey)) != 1 {
 					writeErr(w, 401, "unauthorized", "missing or invalid X-Api-Key")
 					return
 				}

@@ -36,7 +36,12 @@ func (f *fakeManager) Get(_ context.Context, name string) (model.Instance, error
 func (f *fakeManager) QR(context.Context, string) (string, []byte, error) {
 	return "", nil, model.ErrNoQR
 }
-func (f *fakeManager) Logout(context.Context, string) error             { return nil }
+func (f *fakeManager) Logout(_ context.Context, name string) error {
+	if name == "ghost" {
+		return model.ErrNotFound
+	}
+	return nil
+}
 func (f *fakeManager) Delete(context.Context, string) error             { return nil }
 func (f *fakeManager) SetWebhook(context.Context, string, string) error { return nil }
 func (f *fakeManager) Connect(_ context.Context, name string) error {
@@ -116,9 +121,9 @@ func TestCreateInstanceAndDup(t *testing.T) {
 	if rec.Code != 409 || body["error"].(map[string]any)["code"] != "instance_already_exists" {
 		t.Fatalf("want 409, got %d: %s", rec.Code, rec.Body)
 	}
-	rec, _ = do(t, ts, "POST", "/instances", "secret", map[string]string{"name": "", "webhookUrl": ""})
-	if rec.Code != 422 {
-		t.Fatalf("want 422 for missing fields, got %d", rec.Code)
+	rec, body = do(t, ts, "POST", "/instances", "secret", map[string]string{"name": "", "webhookUrl": ""})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for missing fields, got %d: %s", rec.Code, rec.Body)
 	}
 }
 
@@ -176,9 +181,9 @@ func TestSendTextRoutes(t *testing.T) {
 	if rec.Code != 409 || body["error"].(map[string]any)["code"] != "instance_not_connected" {
 		t.Fatalf("got %d: %s", rec.Code, rec.Body)
 	}
-	rec, _ = do(t, ts, "POST", "/instances/on/messages/text", "secret", map[string]string{"to": "", "text": ""})
-	if rec.Code != 422 {
-		t.Fatalf("want 422, got %d", rec.Code)
+	rec, body = do(t, ts, "POST", "/instances/on/messages/text", "secret", map[string]string{"to": "", "text": ""})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body, got %d: %s", rec.Code, rec.Body)
 	}
 }
 
@@ -199,6 +204,9 @@ func TestMediaDownload(t *testing.T) {
 	rec, _ := do(t, ts, "GET", "/instances/a/messages/m1/media", "secret", nil)
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/jpeg" || rec.Body.String() != "bytes" {
 		t.Fatalf("got %d %s %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	if !strings.Contains(rec.Header().Get("Content-Disposition"), "f.jpg") {
+		t.Fatalf("bad Content-Disposition: %q", rec.Header().Get("Content-Disposition"))
 	}
 	rec, _ = do(t, ts, "GET", "/instances/a/messages/gone/media", "secret", nil)
 	if rec.Code != 404 {
@@ -244,12 +252,99 @@ func TestSendAudioRoute(t *testing.T) {
 func TestSendAudioRouteInvalidPayload(t *testing.T) {
 	_, ts := newTestServer()
 	defer ts.Close()
-	rec, _ := do(t, ts, "POST", "/instances/a/messages/audio", "secret", map[string]string{"to": "5511999999999"})
-	if rec.Code != 422 {
-		t.Fatalf("want 422 for missing payload, got %d", rec.Code)
+	rec, body := do(t, ts, "POST", "/instances/a/messages/audio", "secret", map[string]string{"to": "5511999999999"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for missing payload, got %d: %s", rec.Code, rec.Body)
 	}
-	rec, _ = do(t, ts, "POST", "/instances/a/messages/audio", "secret", map[string]string{})
-	if rec.Code != 422 {
-		t.Fatalf("want 422 for missing to, got %d", rec.Code)
+	rec, body = do(t, ts, "POST", "/instances/a/messages/audio", "secret", map[string]string{})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for missing to, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestListInstancesEmptyIsEmptyArray(t *testing.T) {
+	_, ts := newTestServer()
+	defer ts.Close()
+	rec, _ := do(t, ts, "GET", "/instances", "secret", nil)
+	if rec.Code != 200 {
+		t.Fatalf("want 200, got %d", rec.Code)
+	}
+	if got := strings.TrimSpace(rec.Body.String()); got != "[]" {
+		t.Fatalf("want body \"[]\", got %q", got)
+	}
+}
+
+func TestLogoutRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "POST", "/instances/a/logout", "secret", nil)
+	if rec.Code != 200 || body["status"] != "logged_out" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances/ghost/logout", "secret", nil)
+	if rec.Code != 404 || body["error"].(map[string]any)["code"] != "not_found" {
+		t.Fatalf("want 404 not_found, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestDeleteRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "DELETE", "/instances/a", "secret", nil)
+	if rec.Code != 200 || body["status"] != "deleted" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSetWebhookRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "PATCH", "/instances/a/webhook", "secret", map[string]string{"webhookUrl": "http://new-hook"})
+	if rec.Code != 200 || body["status"] != "updated" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSendMediaRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+
+	b64 := base64.StdEncoding.EncodeToString([]byte{0xFF, 0xD8, 0xFF, 0x01, 0x02})
+	rec, body := do(t, ts, "POST", "/instances/a/messages/media", "secret",
+		map[string]string{"to": "5511999999999", "mediaType": "image", "base64": b64})
+	if rec.Code != 200 || body["id"] != "M1" {
+		t.Fatalf("got %d: %s", rec.Code, rec.Body)
+	}
+	if _, ok := body["timestamp"]; !ok {
+		t.Fatalf("missing timestamp in response: %s", rec.Body)
+	}
+
+	rec, body = do(t, ts, "POST", "/instances/a/messages/media", "secret",
+		map[string]string{"to": "5511999999999", "mediaType": "image", "base64": b64, "url": "http://x"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for both base64+url, got %d: %s", rec.Code, rec.Body)
+	}
+
+	rec, body = do(t, ts, "POST", "/instances/a/messages/media", "secret",
+		map[string]string{"to": "5511999999999", "mediaType": "image", "base64": "not-valid-base64!!"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_base64" {
+		t.Fatalf("want 422 invalid_base64, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestHealthRoute(t *testing.T) {
+	_, ts := newTestServer()
+	defer ts.Close()
+	rec, _ := do(t, ts, "GET", "/health", "", nil)
+	if rec.Code != 200 {
+		t.Fatalf("want 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"status":"ok"`) || !strings.Contains(body, `"instances"`) {
+		t.Fatalf("bad health body: %s", body)
 	}
 }
