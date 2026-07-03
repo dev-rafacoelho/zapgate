@@ -42,3 +42,18 @@ func ToJID(to string) (types.JID, error) {
 	}
 	return types.NewJID(digits, types.DefaultUserServer), nil
 }
+
+// toE164 normalizes a phone number to WhatsApp's IsOnWhatsApp input format:
+// a leading '+' followed by digits only. It strips spaces, parens, hyphens,
+// and any pre-existing '+' before re-adding a single leading '+', so both
+// "+5566997249228" and "5566997249228" yield "+5566997249228".
+func toE164(number string) string {
+	var b strings.Builder
+	b.WriteByte('+')
+	for _, r := range number {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}

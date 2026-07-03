@@ -421,9 +421,6 @@ func New(d Deps) *http.Server {
 				mapErr(w, err)
 				return
 			}
-			if list == nil {
-				list = []model.Contact{}
-			}
 			writeJSON(w, 200, list)
 		})
 

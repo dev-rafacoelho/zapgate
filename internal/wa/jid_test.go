@@ -26,3 +26,17 @@ func TestToJID(t *testing.T) {
 		}
 	}
 }
+
+func TestToE164(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"66997249228", "+66997249228"},
+		{"+55 (11) 99999-9999", "+5511999999999"},
+		{"5566997249228", "+5566997249228"},
+		{"", "+"},
+	}
+	for _, c := range cases {
+		if got := toE164(c.in); got != c.want {
+			t.Fatalf("toE164(%q) = %q; want %q", c.in, got, c.want)
+		}
+	}
+}

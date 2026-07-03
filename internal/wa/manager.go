@@ -712,7 +712,7 @@ func (m *Manager) CheckNumber(ctx context.Context, name, number string) (model.N
 	if err != nil {
 		return model.NumberCheck{}, err
 	}
-	results, err := client.IsOnWhatsApp(ctx, []string{number})
+	results, err := client.IsOnWhatsApp(ctx, []string{toE164(number)})
 	if err != nil {
 		return model.NumberCheck{}, err
 	}
@@ -720,7 +720,10 @@ func (m *Manager) CheckNumber(ctx context.Context, name, number string) (model.N
 		return model.NumberCheck{Query: number}, nil
 	}
 	r := results[0]
-	out := model.NumberCheck{Query: r.Query, Exists: r.IsIn}
+	// Report the original caller-supplied number, not whatsmeow's echoed
+	// '+'-prefixed form, so the caller can correlate the response with what
+	// they asked about.
+	out := model.NumberCheck{Query: number, Exists: r.IsIn}
 	if r.IsIn {
 		out.JID = r.JID.String()
 	}
