@@ -202,6 +202,25 @@ func TestMapEditedMessage(t *testing.T) {
 	}
 }
 
+func TestMapProtocolMessageNilTypeNotDeleted(t *testing.T) {
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		ProtocolMessage: &waE2E.ProtocolMessage{
+			Key: &waCommon.MessageKey{ID: proto.String("MSG1")},
+		},
+	}}
+	e, mk := MapMessage("inst", evt)
+	if e.Event == "message.deleted" {
+		t.Fatalf("protocol message with nil Type must not be classified as message.deleted: %+v", e)
+	}
+	d, ok := e.Data.(model.MessageData)
+	if !ok || d.Type != "other" {
+		t.Fatalf("want fall-through to type other, got event=%s data=%+v", e.Event, e.Data)
+	}
+	if mk != nil {
+		t.Fatal("nil-type protocol message must not produce media keys")
+	}
+}
+
 func TestMapGroupInfo(t *testing.T) {
 	evt := &events.GroupInfo{
 		JID:       types.NewJID("123456", types.GroupServer),

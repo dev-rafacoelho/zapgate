@@ -44,7 +44,7 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 				FromMe:     info.IsFromMe,
 			}}, nil
 	}
-	if p := msg.GetProtocolMessage(); p != nil {
+	if p := msg.GetProtocolMessage(); p != nil && p.Type != nil {
 		switch p.GetType() {
 		case waE2E.ProtocolMessage_REVOKE:
 			return model.Event{Event: "message.deleted", Instance: instance, Timestamp: info.Timestamp.Unix(),
@@ -58,10 +58,10 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 
 	switch {
 	case msg.GetConversation() != "":
-		d.Type, d.Text = "text", msg.GetConversation()
+		d.Type, d.Text = "text", extractText(msg)
 	case msg.GetExtendedTextMessage() != nil:
 		ext := msg.GetExtendedTextMessage()
-		d.Type, d.Text = "text", ext.GetText()
+		d.Type, d.Text = "text", extractText(msg)
 		d.QuotedID = ext.GetContextInfo().GetStanzaID()
 	case msg.GetImageMessage() != nil:
 		m := msg.GetImageMessage()
