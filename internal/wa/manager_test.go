@@ -1,6 +1,7 @@
 package wa
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/zapprobr/zapgate/internal/model"
@@ -42,5 +43,26 @@ func TestQRNotPending(t *testing.T) {
 	m.sessions["a"] = &session{status: model.StatusConnected}
 	if _, _, err := m.QR(t.Context(), "a"); err != model.ErrNoQR {
 		t.Fatalf("want ErrNoQR, got %v", err)
+	}
+}
+
+// TestConnectUnknownInstance verifies Connect fails fast on an unknown
+// instance name without touching m.store (nil here), so the not-found check
+// must happen before any store access.
+func TestConnectUnknownInstance(t *testing.T) {
+	m := newTestManager()
+	if err := m.Connect(t.Context(), "ghost"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+// TestConnectAlreadyConnected verifies Connect rejects a session that is
+// already connected without touching m.store (nil here), so the status check
+// must happen before any store access.
+func TestConnectAlreadyConnected(t *testing.T) {
+	m := newTestManager()
+	m.sessions["a"] = &session{status: model.StatusConnected}
+	if err := m.Connect(t.Context(), "a"); !errors.Is(err, model.ErrBadRequest) {
+		t.Fatalf("want ErrBadRequest, got %v", err)
 	}
 }

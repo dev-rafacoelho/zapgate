@@ -197,6 +197,9 @@ func (m *Manager) handleEvent(s *session, raw any) {
 			Data: model.ConnectionData{Status: model.StatusConnecting, Reason: "transport disconnected"}})
 	case *events.LoggedOut:
 		s.setStatus(model.StatusDisconnected)
+		if err := m.store.SetDeviceJID(context.Background(), s.name, ""); err != nil {
+			slog.Error("clear device jid", "instance", s.name, "err", err)
+		}
 		m.emit(s, model.Event{Event: "connection.update", Instance: s.name, Timestamp: time.Now().Unix(),
 			Data: model.ConnectionData{Status: model.StatusDisconnected, Reason: "logged out from phone"}})
 	case *events.Message:
@@ -322,6 +325,29 @@ func (m *Manager) SetWebhook(ctx context.Context, name, url string) error {
 	s.mu.Lock()
 	s.webhookURL = url
 	s.mu.Unlock()
+	return nil
+}
+
+// Connect starts (or restarts) the connection flow for a disconnected instance,
+// producing a fresh QR when the device has no stored session.
+func (m *Manager) Connect(ctx context.Context, name string) error {
+	s, err := m.get(name)
+	if err != nil {
+		return err
+	}
+	s.mu.RLock()
+	status := s.status
+	s.mu.RUnlock()
+	switch status {
+	case model.StatusConnected, model.StatusConnecting, model.StatusQRPending:
+		return fmt.Errorf("%w: instance is %s", model.ErrBadRequest, status)
+	}
+	row, err := m.store.GetInstance(ctx, name)
+	if err != nil {
+		return err
+	}
+	s.setStatus(model.StatusConnecting)
+	go m.connect(s, row.DeviceJID)
 	return nil
 }
 

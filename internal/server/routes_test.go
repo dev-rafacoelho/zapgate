@@ -39,6 +39,12 @@ func (f *fakeManager) QR(context.Context, string) (string, []byte, error) {
 func (f *fakeManager) Logout(context.Context, string) error             { return nil }
 func (f *fakeManager) Delete(context.Context, string) error             { return nil }
 func (f *fakeManager) SetWebhook(context.Context, string, string) error { return nil }
+func (f *fakeManager) Connect(_ context.Context, name string) error {
+	if _, ok := f.instances[name]; !ok {
+		return model.ErrNotFound
+	}
+	return nil
+}
 func (f *fakeManager) SendText(_ context.Context, name, to, text, q string) (model.SendResult, error) {
 	if name == "off" {
 		return model.SendResult{}, model.ErrNotConnected
@@ -113,6 +119,47 @@ func TestCreateInstanceAndDup(t *testing.T) {
 	rec, _ = do(t, ts, "POST", "/instances", "secret", map[string]string{"name": "", "webhookUrl": ""})
 	if rec.Code != 422 {
 		t.Fatalf("want 422 for missing fields, got %d", rec.Code)
+	}
+}
+
+func TestCreateInstanceInvalidWebhookURL(t *testing.T) {
+	_, ts := newTestServer()
+	defer ts.Close()
+	rec, body := do(t, ts, "POST", "/instances", "secret", map[string]string{"name": "a", "webhookUrl": "http://[::1]:namedport"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body, got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances", "secret", map[string]string{"name": "b", "webhookUrl": "not-a-url"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for scheme-less url, got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances", "secret", map[string]string{"name": "c", "webhookUrl": "ftp://host/path"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body for non-http(s) scheme, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSetWebhookInvalidWebhookURL(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "PATCH", "/instances/a/webhook", "secret", map[string]string{"webhookUrl": "http://[::1]:namedport"})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("want 422 invalid_body, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestConnectRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, _ := do(t, ts, "POST", "/instances/ghost/connect", "secret", nil)
+	if rec.Code != 404 {
+		t.Fatalf("want 404 for unknown instance, got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body := do(t, ts, "POST", "/instances/a/connect", "secret", nil)
+	if rec.Code != 200 || body["status"] != "connecting" {
+		t.Fatalf("want 200 status=connecting, got %d: %s", rec.Code, rec.Body)
 	}
 }
 

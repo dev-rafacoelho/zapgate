@@ -83,6 +83,14 @@ curl -s -X PATCH http://localhost:8080/instances/cliente-abc/webhook \
   -d '{"webhookUrl":"https://backend.zapprobr.com/hooks/zapgate-v2"}'
 ```
 
+### `POST /instances/{name}/connect`
+Reinicia o fluxo de conexão de uma instância desconectada, gerando um QR novo se não houver dispositivo salvo. 422 se a instância já estiver `connecting`, `qr_pending` ou `connected`.
+
+```bash
+curl -s -X POST http://localhost:8080/instances/cliente-abc/connect -H "X-Api-Key: $API_KEY"
+# {"status":"connecting"}
+```
+
 ### `POST /instances/{name}/messages/text`
 Envia texto. `to` aceita número E.164 (`5511999999999`) ou JID completo. Retorna `{id, timestamp}`.
 
@@ -158,7 +166,7 @@ O protocolo do WhatsApp não pode ser testado em CI (exige conta real). Antes de
 5. Responder pelo celular marca como lida → `message.status` com `read` chega.
 6. Derrubar a rede do servidor por 60s → status vai para `connecting` e depois reconecta sozinho para `connected`.
 7. Reiniciar o container → sessão reconecta sem pedir QR (dispositivo restaurado do Postgres).
-8. `POST /logout` → status `disconnected`; `GET /qr` após novo `connect` mostra um QR novo.
+8. `POST /logout` → status `disconnected`; `POST /instances/{name}/connect` reconecta e `GET /qr` mostra um QR novo (repareamento após logout — ver rota `POST /instances/{name}/connect`).
 
 ## Desenvolvimento
 

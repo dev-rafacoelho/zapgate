@@ -28,6 +28,7 @@ type Manager interface {
 	Logout(ctx context.Context, name string) error
 	Delete(ctx context.Context, name string) error
 	SetWebhook(ctx context.Context, name, url string) error
+	Connect(ctx context.Context, name string) error
 	SendText(ctx context.Context, name, to, text, quotedID string) (model.SendResult, error)
 	SendMedia(ctx context.Context, name, to, mediaType, mimeType, caption, fileName string, data []byte) (model.SendResult, error)
 	SendAudio(ctx context.Context, name, to string, data []byte) (model.SendResult, error)
@@ -150,6 +151,14 @@ func New(d Deps) *http.Server {
 				return
 			}
 			writeJSON(w, 200, map[string]string{"status": "updated"})
+		})
+
+		r.Post("/instances/{name}/connect", func(w http.ResponseWriter, req *http.Request) {
+			if err := d.Manager.Connect(req.Context(), chi.URLParam(req, "name")); err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "connecting"})
 		})
 
 		r.Post("/instances/{name}/messages/text", func(w http.ResponseWriter, req *http.Request) {
