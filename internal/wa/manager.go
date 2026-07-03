@@ -178,14 +178,15 @@ func (m *Manager) handleEvent(s *session, raw any) {
 	switch evt := raw.(type) {
 	case *events.Connected:
 		s.mu.Lock()
+		client := s.client
 		s.qrCode = ""
-		if s.client.Store.ID != nil {
-			s.phone = s.client.Store.ID.User
+		if client.Store.ID != nil {
+			s.phone = client.Store.ID.User
 		}
 		s.mu.Unlock()
 		s.setStatus(model.StatusConnected)
-		if s.client.Store.ID != nil {
-			if err := m.store.SetDeviceJID(context.Background(), s.name, s.client.Store.ID.ToNonAD().String()); err != nil {
+		if client.Store.ID != nil {
+			if err := m.store.SetDeviceJID(context.Background(), s.name, client.Store.ID.ToNonAD().String()); err != nil {
 				slog.Error("save device jid", "instance", s.name, "err", err)
 			}
 		}
@@ -345,6 +346,18 @@ func (m *Manager) Connect(ctx context.Context, name string) error {
 	row, err := m.store.GetInstance(ctx, name)
 	if err != nil {
 		return err
+	}
+	// Tear down any stale client left over from a previous connect attempt
+	// (mirrors Logout) so we don't leak the old whatsmeow client or race its
+	// event handler against the new session.
+	s.mu.RLock()
+	oldClient, oldCancel := s.client, s.cancelQR
+	s.mu.RUnlock()
+	if oldCancel != nil {
+		oldCancel()
+	}
+	if oldClient != nil {
+		oldClient.Disconnect()
 	}
 	s.setStatus(model.StatusConnecting)
 	go m.connect(s, row.DeviceJID)
