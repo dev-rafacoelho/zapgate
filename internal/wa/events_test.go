@@ -257,3 +257,111 @@ func TestMapReceiptUnsupportedTypeReturnsNil(t *testing.T) {
 		t.Fatalf("evs: %+v", evs)
 	}
 }
+
+func TestMapContactMessage(t *testing.T) {
+	vcard := "BEGIN:VCARD\nVERSION:3.0\nFN:Jane Doe\nTEL;type=CELL;waid=5511777777777:+55 11 77777-7777\nEND:VCARD"
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		ContactMessage: &waE2E.ContactMessage{
+			DisplayName: proto.String("Jane Doe"),
+			Vcard:       proto.String(vcard),
+		},
+	}}
+	e, mk := MapMessage("inst", evt)
+	if e.Event != "message.received" {
+		t.Fatalf("envelope: %+v", e)
+	}
+	d := e.Data.(model.MessageData)
+	if d.Type != "contact" || d.Contact == nil {
+		t.Fatalf("data: %+v", d)
+	}
+	if d.Contact.DisplayName != "Jane Doe" || d.Contact.Phone != "5511777777777" {
+		t.Fatalf("contact: %+v", d.Contact)
+	}
+	if mk != nil {
+		t.Fatal("contact message must not produce media keys")
+	}
+}
+
+func TestMapContactMessagePhoneFromTELWithoutWaid(t *testing.T) {
+	vcard := "BEGIN:VCARD\nVERSION:3.0\nFN:Jane\nitem1.TEL:+55 (11) 66666-6666\nEND:VCARD"
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		ContactMessage: &waE2E.ContactMessage{
+			DisplayName: proto.String("Jane"),
+			Vcard:       proto.String(vcard),
+		},
+	}}
+	e, _ := MapMessage("inst", evt)
+	d := e.Data.(model.MessageData)
+	if d.Contact == nil || d.Contact.Phone != "5511666666666" {
+		t.Fatalf("contact: %+v", d.Contact)
+	}
+}
+
+func TestMapContactsArrayMessageUsesFirstContact(t *testing.T) {
+	vcard := "BEGIN:VCARD\nVERSION:3.0\nFN:Primeiro\nTEL;waid=5511555555555:+55 11 55555-5555\nEND:VCARD"
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		ContactsArrayMessage: &waE2E.ContactsArrayMessage{
+			DisplayName: proto.String("2 contatos"),
+			Contacts: []*waE2E.ContactMessage{
+				{DisplayName: proto.String("Primeiro"), Vcard: proto.String(vcard)},
+				{DisplayName: proto.String("Segundo")},
+			},
+		},
+	}}
+	e, _ := MapMessage("inst", evt)
+	d := e.Data.(model.MessageData)
+	if d.Type != "contact" || d.Contact == nil {
+		t.Fatalf("data: %+v", d)
+	}
+	if d.Contact.DisplayName != "Primeiro" || d.Contact.Phone != "5511555555555" {
+		t.Fatalf("contact: %+v", d.Contact)
+	}
+}
+
+func TestMapLocationMessage(t *testing.T) {
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		LocationMessage: &waE2E.LocationMessage{
+			DegreesLatitude:  proto.Float64(-23.55052),
+			DegreesLongitude: proto.Float64(-46.633308),
+			Name:             proto.String("Praça da Sé"),
+			Address:          proto.String("Sé, São Paulo"),
+		},
+	}}
+	e, mk := MapMessage("inst", evt)
+	d := e.Data.(model.MessageData)
+	if d.Type != "location" || d.Location == nil {
+		t.Fatalf("data: %+v", d)
+	}
+	if d.Location.Latitude != -23.55052 || d.Location.Longitude != -46.633308 ||
+		d.Location.Name != "Praça da Sé" || d.Location.Address != "Sé, São Paulo" {
+		t.Fatalf("location: %+v", d.Location)
+	}
+	if mk != nil {
+		t.Fatal("location message must not produce media keys")
+	}
+}
+
+func TestMapForwardedFlag(t *testing.T) {
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+			Text:        proto.String("fwd"),
+			ContextInfo: &waE2E.ContextInfo{IsForwarded: proto.Bool(true), ForwardingScore: proto.Uint32(1)},
+		},
+	}}
+	e, _ := MapMessage("inst", evt)
+	d := e.Data.(model.MessageData)
+	if !d.Forwarded {
+		t.Fatalf("want forwarded=true, got %+v", d)
+	}
+}
+
+func TestMapNotForwardedByDefault(t *testing.T) {
+	evt := &events.Message{Info: msgInfo(false), Message: &waE2E.Message{
+		ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String("normal")},
+	}}
+	e, _ := MapMessage("inst", evt)
+	d := e.Data.(model.MessageData)
+	if d.Forwarded {
+		t.Fatalf("want forwarded=false, got %+v", d)
+	}
+}

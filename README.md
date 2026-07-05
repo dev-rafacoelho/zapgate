@@ -202,7 +202,7 @@ Mídia **não** vai inline no webhook — o backend baixa via `GET .../messages/
 
 | Evento | `data` |
 |---|---|
-| `message.received` | `{id, from, to, isGroup, senderName, type: text\|image\|video\|audio\|document\|sticker\|other, text?, media?: {mimeType, fileName, size}, quotedId?, timestamp}` |
+| `message.received` | `{id, from, to, isGroup, senderName, type: text\|image\|video\|audio\|document\|sticker\|contact\|location\|other, text?, media?: {mimeType, fileName, size}, quotedId?, forwarded?, contact?: {displayName, phone}, location?: {latitude, longitude, name, address}, timestamp}` — `forwarded` vem `true` quando a mensagem foi encaminhada; `contact` traz o cartão de contato recebido (telefone só dígitos, extraído do `waid=` ou da linha `TEL` do vCard); `location` traz a localização compartilhada. |
 | `message.sent` | mesmo formato de `message.received` (mensagens enviadas por outro dispositivo do mesmo número — fromMe) |
 | `message.status` | `{id, to, status: delivered\|read}` |
 | `connection.update` | `{status, phone?, reason?}` |

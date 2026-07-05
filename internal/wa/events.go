@@ -1,6 +1,8 @@
 package wa
 
 import (
+	"regexp"
+
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -63,35 +65,100 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 		ext := msg.GetExtendedTextMessage()
 		d.Type, d.Text = "text", extractText(msg)
 		d.QuotedID = ext.GetContextInfo().GetStanzaID()
+		d.Forwarded = isForwarded(ext.GetContextInfo())
 	case msg.GetImageMessage() != nil:
 		m := msg.GetImageMessage()
 		d.Type, d.Text = "image", m.GetCaption()
 		d.QuotedID = m.GetContextInfo().GetStanzaID()
+		d.Forwarded = isForwarded(m.GetContextInfo())
 		d.Media, mk = mediaParts(instance, info.ID, "image", m.GetMimetype(), "", m)
 	case msg.GetVideoMessage() != nil:
 		m := msg.GetVideoMessage()
 		d.Type, d.Text = "video", m.GetCaption()
 		d.QuotedID = m.GetContextInfo().GetStanzaID()
+		d.Forwarded = isForwarded(m.GetContextInfo())
 		d.Media, mk = mediaParts(instance, info.ID, "video", m.GetMimetype(), "", m)
 	case msg.GetAudioMessage() != nil:
 		m := msg.GetAudioMessage()
 		d.Type = "audio"
 		d.QuotedID = m.GetContextInfo().GetStanzaID()
+		d.Forwarded = isForwarded(m.GetContextInfo())
 		d.Media, mk = mediaParts(instance, info.ID, "audio", m.GetMimetype(), "", m)
 	case msg.GetDocumentMessage() != nil:
 		m := msg.GetDocumentMessage()
 		d.Type, d.Text = "document", m.GetCaption()
 		d.QuotedID = m.GetContextInfo().GetStanzaID()
+		d.Forwarded = isForwarded(m.GetContextInfo())
 		d.Media, mk = mediaParts(instance, info.ID, "document", m.GetMimetype(), m.GetFileName(), m)
 	case msg.GetStickerMessage() != nil:
 		m := msg.GetStickerMessage()
 		d.Type = "sticker"
 		d.QuotedID = m.GetContextInfo().GetStanzaID()
+		d.Forwarded = isForwarded(m.GetContextInfo())
 		d.Media, mk = mediaParts(instance, info.ID, "sticker", m.GetMimetype(), "", m)
+	case msg.GetContactMessage() != nil:
+		m := msg.GetContactMessage()
+		d.Type = "contact"
+		d.QuotedID = m.GetContextInfo().GetStanzaID()
+		d.Forwarded = isForwarded(m.GetContextInfo())
+		d.Contact = &model.ContactCard{
+			DisplayName: m.GetDisplayName(),
+			Phone:       phoneFromVCard(m.GetVcard()),
+		}
+	case msg.GetContactsArrayMessage() != nil:
+		arr := msg.GetContactsArrayMessage()
+		d.Type = "contact"
+		d.QuotedID = arr.GetContextInfo().GetStanzaID()
+		d.Forwarded = isForwarded(arr.GetContextInfo())
+		if cs := arr.GetContacts(); len(cs) > 0 {
+			card := &model.ContactCard{
+				DisplayName: cs[0].GetDisplayName(),
+				Phone:       phoneFromVCard(cs[0].GetVcard()),
+			}
+			if card.DisplayName == "" {
+				card.DisplayName = arr.GetDisplayName()
+			}
+			d.Contact = card
+		}
+	case msg.GetLocationMessage() != nil:
+		m := msg.GetLocationMessage()
+		d.Type = "location"
+		d.QuotedID = m.GetContextInfo().GetStanzaID()
+		d.Forwarded = isForwarded(m.GetContextInfo())
+		d.Location = &model.LocationInfo{
+			Latitude:  m.GetDegreesLatitude(),
+			Longitude: m.GetDegreesLongitude(),
+			Name:      m.GetName(),
+			Address:   m.GetAddress(),
+		}
 	default:
 		d.Type = "other"
 	}
 	return model.Event{Event: name, Instance: instance, Timestamp: info.Timestamp.Unix(), Data: d}, mk
+}
+
+// isForwarded reports whether the message's context info marks it as
+// forwarded (either the boolean flag or a positive forwarding score).
+func isForwarded(ci *waE2E.ContextInfo) bool {
+	return ci.GetIsForwarded() || ci.GetForwardingScore() > 0
+}
+
+var (
+	vcardWaidRE = regexp.MustCompile(`(?i)waid=(\d+)`)
+	vcardTelRE  = regexp.MustCompile(`(?im)^(?:item\d+\.)?TEL[^:]*:(.+?)\s*$`)
+)
+
+// phoneFromVCard extracts the contact's phone number (digits only) from a
+// vCard 3.0 payload. The waid= parameter is preferred because it carries the
+// canonical WhatsApp id; the first TEL line is the fallback.
+func phoneFromVCard(vcard string) string {
+	if m := vcardWaidRE.FindStringSubmatch(vcard); m != nil {
+		return m[1]
+	}
+	if m := vcardTelRE.FindStringSubmatch(vcard); m != nil {
+		return digitsOnly(m[1])
+	}
+	return ""
 }
 
 // extractText pulls the plain-text content out of a *waE2E.Message using the

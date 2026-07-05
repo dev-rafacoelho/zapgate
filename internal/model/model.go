@@ -52,16 +52,35 @@ type MediaInfo struct {
 
 // MessageData is the event payload for an incoming or outgoing WhatsApp message.
 type MessageData struct {
-	ID         string     `json:"id"`
-	From       string     `json:"from"`
-	To         string     `json:"to"`
-	IsGroup    bool       `json:"isGroup"`
-	SenderName string     `json:"senderName,omitempty"`
-	Type       string     `json:"type"`
-	Text       string     `json:"text,omitempty"`
-	Media      *MediaInfo `json:"media,omitempty"`
-	QuotedID   string     `json:"quotedId,omitempty"`
-	Timestamp  int64      `json:"timestamp"`
+	ID         string        `json:"id"`
+	From       string        `json:"from"`
+	To         string        `json:"to"`
+	IsGroup    bool          `json:"isGroup"`
+	SenderName string        `json:"senderName,omitempty"`
+	Type       string        `json:"type"`
+	Text       string        `json:"text,omitempty"`
+	Media      *MediaInfo    `json:"media,omitempty"`
+	QuotedID   string        `json:"quotedId,omitempty"`
+	Forwarded  bool          `json:"forwarded,omitempty"`
+	Contact    *ContactCard  `json:"contact,omitempty"`
+	Location   *LocationInfo `json:"location,omitempty"`
+	Timestamp  int64         `json:"timestamp"`
+}
+
+// ContactCard is the parsed payload of a received contact (vCard) message.
+// Phone holds only digits, extracted from the vCard's waid= parameter or,
+// failing that, its first TEL line.
+type ContactCard struct {
+	DisplayName string `json:"displayName,omitempty"`
+	Phone       string `json:"phone,omitempty"`
+}
+
+// LocationInfo is the payload of a received location message.
+type LocationInfo struct {
+	Latitude  float64 `json:"latitude"`
+	Longitude float64 `json:"longitude"`
+	Name      string  `json:"name,omitempty"`
+	Address   string  `json:"address,omitempty"`
 }
 
 // ReactionData is the event payload for a reaction added to (or removed from)
