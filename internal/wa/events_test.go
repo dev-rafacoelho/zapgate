@@ -104,6 +104,100 @@ func TestMapDeviceSentMessageUnwrapped(t *testing.T) {
 	}
 }
 
+func TestMapMessageLIDChatFromMeUsesRecipientAlt(t *testing.T) {
+	// DM enviado por mim para um chat endereçado por LID: o telefone real
+	// chega em RecipientAlt e é ele que deve ir no webhook, nunca o @lid.
+	info := msgInfo(true)
+	info.Chat = types.NewJID("7434672304142", types.HiddenUserServer)
+	info.RecipientAlt = types.NewJID("5511888888888", types.DefaultUserServer)
+	evt := &events.Message{Info: info, Message: &waE2E.Message{Conversation: proto.String("oi")}}
+	e, _ := MapMessage("inst", evt)
+	d := e.Data.(model.MessageData)
+	if d.To != "5511888888888@s.whatsapp.net" {
+		t.Fatalf("to must be the PN jid, got %q", d.To)
+	}
+}
+
+func TestMapMessageLIDSenderUsesSenderAlt(t *testing.T) {
+	// DM recebido de contato endereçado por LID: chat == sender == @lid e o
+	// telefone real chega em SenderAlt.
+	info := msgInfo(false)
+	lid := types.NewJID("7434672304142", types.HiddenUserServer)
+	info.Chat, info.Sender = lid.ToNonAD(), lid
+	info.SenderAlt = types.NewJID("5511999999999", types.DefaultUserServer)
+	evt := &events.Message{Info: info, Message: &waE2E.Message{Conversation: proto.String("oi")}}
+	e, _ := MapMessage("inst", evt)
+	d := e.Data.(model.MessageData)
+	if d.From != "5511999999999@s.whatsapp.net" || d.To != "5511999999999@s.whatsapp.net" {
+		t.Fatalf("from/to must be the PN jid, got from=%q to=%q", d.From, d.To)
+	}
+}
+
+func TestMapMessageLIDGroupParticipantUsesSenderAlt(t *testing.T) {
+	// Mensagem de grupo com participante endereçado por LID: o chat continua
+	// sendo o grupo e o From vira o telefone real do participante.
+	info := msgInfo(false)
+	info.Chat = types.NewJID("120363000000000000", types.GroupServer)
+	info.Sender = types.NewJID("7434672304142", types.HiddenUserServer)
+	info.SenderAlt = types.NewJID("5511999999999", types.DefaultUserServer)
+	evt := &events.Message{Info: info, Message: &waE2E.Message{Conversation: proto.String("oi")}}
+	e, _ := MapMessage("inst", evt)
+	d := e.Data.(model.MessageData)
+	if !d.IsGroup || d.To != "120363000000000000@g.us" || d.From != "5511999999999@s.whatsapp.net" {
+		t.Fatalf("group lid participant: %+v", d)
+	}
+}
+
+func TestMapMessageLIDWithoutAltKeepsLID(t *testing.T) {
+	// Sem mapeamento disponível não há o que resolver: mantém o @lid em vez
+	// de inventar um número (o fallback via store fica no manager).
+	info := msgInfo(false)
+	lid := types.NewJID("7434672304142", types.HiddenUserServer)
+	info.Chat, info.Sender = lid.ToNonAD(), lid
+	evt := &events.Message{Info: info, Message: &waE2E.Message{Conversation: proto.String("oi")}}
+	e, _ := MapMessage("inst", evt)
+	d := e.Data.(model.MessageData)
+	if d.To != "7434672304142@lid" {
+		t.Fatalf("to: %q", d.To)
+	}
+}
+
+func TestMapReactionLIDSenderUsesSenderAlt(t *testing.T) {
+	info := msgInfo(false)
+	lid := types.NewJID("7434672304142", types.HiddenUserServer)
+	info.Chat, info.Sender = lid.ToNonAD(), lid
+	info.SenderAlt = types.NewJID("5511999999999", types.DefaultUserServer)
+	evt := &events.Message{Info: info, Message: &waE2E.Message{
+		ReactionMessage: &waE2E.ReactionMessage{
+			Key:  &waCommon.MessageKey{ID: proto.String("MSG1")},
+			Text: proto.String("👍"),
+		},
+	}}
+	e, _ := MapMessage("inst", evt)
+	d := e.Data.(model.ReactionData)
+	if d.From != "5511999999999@s.whatsapp.net" {
+		t.Fatalf("from: %q", d.From)
+	}
+}
+
+func TestMapReceiptLIDChatUsesSenderAlt(t *testing.T) {
+	// Recibo de leitura vindo de contato LID: o To do message.status precisa
+	// ser o telefone real para o backend achar a conversa.
+	evt := &events.Receipt{
+		MessageSource: types.MessageSource{
+			Chat:      types.NewJID("7434672304142", types.HiddenUserServer),
+			Sender:    types.NewJID("7434672304142", types.HiddenUserServer),
+			SenderAlt: types.NewJID("5511888888888", types.DefaultUserServer),
+		},
+		MessageIDs: []types.MessageID{"A"},
+		Type:       types.ReceiptTypeRead,
+	}
+	evs := MapReceipt("inst", evt)
+	if len(evs) != 1 || evs[0].Data.(model.StatusData).To != "5511888888888@s.whatsapp.net" {
+		t.Fatalf("evs: %+v", evs)
+	}
+}
+
 func TestMapReceiptRead(t *testing.T) {
 	evt := &events.Receipt{
 		MessageSource: types.MessageSource{Chat: types.NewJID("5511888888888", types.DefaultUserServer)},

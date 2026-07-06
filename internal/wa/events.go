@@ -10,6 +10,35 @@ import (
 	"github.com/zapprobr/zapgate/internal/model"
 )
 
+// preferPN returns the phone-number (PN) form of a user JID when the event
+// carries both addressing forms: primary @lid + alt @s.whatsapp.net → alt.
+// Anything else passes through untouched. The backend stores contacts by
+// phone number, so webhooks must never leak a LID when the PN is known.
+func preferPN(primary, alt types.JID) types.JID {
+	if primary.Server == types.HiddenUserServer && alt.Server == types.DefaultUserServer {
+		return alt
+	}
+	return primary
+}
+
+// pnSender resolves the message sender to its PN form when available.
+func pnSender(src *types.MessageSource) types.JID {
+	return preferPN(src.Sender, src.SenderAlt)
+}
+
+// pnChat resolves a LID-addressed DM chat to the peer's PN. whatsmeow puts
+// the PN in RecipientAlt for outgoing messages and in SenderAlt for incoming
+// ones (where chat == sender). Groups and already-PN chats pass through.
+func pnChat(src *types.MessageSource) types.JID {
+	if src.Chat.Server != types.HiddenUserServer {
+		return src.Chat
+	}
+	if src.IsFromMe {
+		return preferPN(src.Chat, src.RecipientAlt)
+	}
+	return preferPN(src.Chat, src.SenderAlt)
+}
+
 // MapMessage converts a whatsmeow incoming/outgoing message event into a clean
 // webhook Event. The event name is "message.received" or "message.sent"
 // depending on evt.Info.IsFromMe. When the message carries downloadable
@@ -19,8 +48,8 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 	info := evt.Info
 	d := model.MessageData{
 		ID:         info.ID,
-		From:       info.Sender.ToNonAD().String(),
-		To:         info.Chat.ToNonAD().String(),
+		From:       pnSender(&info.MessageSource).ToNonAD().String(),
+		To:         pnChat(&info.MessageSource).ToNonAD().String(),
 		IsGroup:    info.Chat.Server == types.GroupServer,
 		SenderName: info.PushName,
 		Timestamp:  info.Timestamp.Unix(),
@@ -40,7 +69,7 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 		return model.Event{Event: "message.reaction", Instance: instance, Timestamp: info.Timestamp.Unix(),
 			Data: model.ReactionData{
 				ID:         r.GetKey().GetID(),
-				From:       info.Sender.ToNonAD().String(),
+				From:       pnSender(&info.MessageSource).ToNonAD().String(),
 				SenderName: info.PushName,
 				Emoji:      r.GetText(),
 				FromMe:     info.IsFromMe,
@@ -50,11 +79,11 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 		switch p.GetType() {
 		case waE2E.ProtocolMessage_REVOKE:
 			return model.Event{Event: "message.deleted", Instance: instance, Timestamp: info.Timestamp.Unix(),
-				Data: model.DeletedData{ID: p.GetKey().GetID(), From: info.Sender.ToNonAD().String()}}, nil
+				Data: model.DeletedData{ID: p.GetKey().GetID(), From: pnSender(&info.MessageSource).ToNonAD().String()}}, nil
 		case waE2E.ProtocolMessage_MESSAGE_EDIT:
 			editedText := extractText(p.GetEditedMessage())
 			return model.Event{Event: "message.edited", Instance: instance, Timestamp: info.Timestamp.Unix(),
-				Data: model.EditedData{ID: p.GetKey().GetID(), From: info.Sender.ToNonAD().String(), Text: editedText}}, nil
+				Data: model.EditedData{ID: p.GetKey().GetID(), From: pnSender(&info.MessageSource).ToNonAD().String(), Text: editedText}}, nil
 		}
 	}
 
@@ -222,7 +251,7 @@ func MapReceipt(instance string, evt *events.Receipt) []model.Event {
 	for _, id := range evt.MessageIDs {
 		out = append(out, model.Event{
 			Event: "message.status", Instance: instance, Timestamp: evt.Timestamp.Unix(),
-			Data: model.StatusData{ID: string(id), To: evt.Chat.ToNonAD().String(), Status: status},
+			Data: model.StatusData{ID: string(id), To: pnChat(&evt.MessageSource).ToNonAD().String(), Status: status},
 		})
 	}
 	return out

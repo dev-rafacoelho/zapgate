@@ -216,6 +216,7 @@ func (m *Manager) handleEvent(s *session, raw any) {
 		m.emit(s, model.Event{Event: "connection.update", Instance: s.name, Timestamp: time.Now().Unix(),
 			Data: model.ConnectionData{Status: model.StatusDisconnected, Reason: "logged out from phone"}})
 	case *events.Message:
+		fillLIDAlts(s, &evt.Info.MessageSource)
 		e, mk := MapMessage(s.name, evt)
 		if mk != nil {
 			if err := m.store.SaveMediaKeys(context.Background(), *mk); err != nil {
@@ -224,11 +225,37 @@ func (m *Manager) handleEvent(s *session, raw any) {
 		}
 		m.emit(s, e)
 	case *events.Receipt:
+		fillLIDAlts(s, &evt.MessageSource)
 		for _, e := range MapReceipt(s.name, evt) {
 			m.emit(s, e)
 		}
 	case *events.GroupInfo:
 		m.emit(s, MapGroupInfo(s.name, evt))
+	}
+}
+
+// fillLIDAlts completa SenderAlt/RecipientAlt a partir do mapa LID→PN que o
+// whatsmeow persiste, quando o evento chegou endereçado por LID e o servidor
+// não anexou o telefone real (sender_pn / peer_recipient_pn ausentes). Sem
+// isso o webhook vazaria JIDs @lid e o backend criaria contatos com "número"
+// LID, sem foto de perfil.
+func fillLIDAlts(s *session, src *types.MessageSource) {
+	s.mu.RLock()
+	client := s.client
+	s.mu.RUnlock()
+	if client == nil || client.Store == nil {
+		return
+	}
+	ctx := context.Background()
+	if src.Sender.Server == types.HiddenUserServer && src.SenderAlt.IsEmpty() {
+		if pn, err := client.Store.LIDs.GetPNForLID(ctx, src.Sender); err == nil && !pn.IsEmpty() {
+			src.SenderAlt = pn
+		}
+	}
+	if src.IsFromMe && src.Chat.Server == types.HiddenUserServer && src.RecipientAlt.IsEmpty() {
+		if pn, err := client.Store.LIDs.GetPNForLID(ctx, src.Chat); err == nil && !pn.IsEmpty() {
+			src.RecipientAlt = pn
+		}
 	}
 }
 
