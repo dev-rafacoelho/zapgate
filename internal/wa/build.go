@@ -70,14 +70,22 @@ func BuildMedia(up whatsmeow.UploadResponse, mediaType, mimeType, caption, fileN
 }
 
 // BuildAudio builds a PTT (push-to-talk) voice note message encoded as ogg/opus.
-func BuildAudio(up whatsmeow.UploadResponse) *waE2E.Message {
-	return &waE2E.Message{AudioMessage: &waE2E.AudioMessage{
+// Seconds é obrigatório na prática: sem ele o WhatsApp mobile mostra duração
+// aleatória e pode recusar tocar o áudio (whatsmeow #517). Waveform (64
+// buckets 0-100) é opcional — sem ele a bolha fica com a linha chapada.
+func BuildAudio(up whatsmeow.UploadResponse, seconds uint32, waveform []byte) *waE2E.Message {
+	audio := &waE2E.AudioMessage{
 		URL: proto.String(up.URL), DirectPath: proto.String(up.DirectPath),
 		MediaKey: up.MediaKey, FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256,
 		FileLength: proto.Uint64(up.FileLength),
 		Mimetype:   proto.String("audio/ogg; codecs=opus"),
 		PTT:        proto.Bool(true),
-	}}
+		Seconds:    proto.Uint32(seconds),
+	}
+	if len(waveform) > 0 {
+		audio.Waveform = waveform
+	}
+	return &waE2E.Message{AudioMessage: audio}
 }
 
 // escapeVCard escapes a value for safe embedding inside a single vCard 3.0

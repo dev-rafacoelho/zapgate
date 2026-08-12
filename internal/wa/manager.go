@@ -20,6 +20,7 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/zapprobr/zapgate/internal/media"
 	"github.com/zapprobr/zapgate/internal/model"
 	"github.com/zapprobr/zapgate/internal/store"
 	"github.com/zapprobr/zapgate/internal/webhook"
@@ -483,7 +484,9 @@ func (m *Manager) SendAudio(ctx context.Context, name, to string, oggOpus []byte
 	if err != nil {
 		return model.SendResult{}, fmt.Errorf("upload: %w", err)
 	}
-	resp, err := client.SendMessage(ctx, jid, BuildAudio(up))
+	seconds := media.OggOpusDuration(oggOpus)
+	waveform := media.Waveform(ctx, oggOpus)
+	resp, err := client.SendMessage(ctx, jid, BuildAudio(up, seconds, waveform))
 	if err != nil {
 		return model.SendResult{}, err
 	}

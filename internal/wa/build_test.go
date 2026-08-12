@@ -83,9 +83,26 @@ func TestBuildMediaBadType(t *testing.T) {
 }
 
 func TestBuildAudioIsPTT(t *testing.T) {
-	m := BuildAudio(whatsmeow.UploadResponse{URL: "u"})
-	if !m.GetAudioMessage().GetPTT() || m.GetAudioMessage().GetMimetype() != "audio/ogg; codecs=opus" {
+	wave := make([]byte, 64)
+	m := BuildAudio(whatsmeow.UploadResponse{URL: "u"}, 4, wave)
+	a := m.GetAudioMessage()
+	if !a.GetPTT() || a.GetMimetype() != "audio/ogg; codecs=opus" {
 		t.Fatalf("bad audio: %v", m)
+	}
+	// Sem Seconds o WhatsApp mobile mostra duração aleatória e recusa tocar
+	// (whatsmeow #517); waveform ausente vira linha chapada.
+	if a.GetSeconds() != 4 {
+		t.Fatalf("expected seconds=4, got %d", a.GetSeconds())
+	}
+	if len(a.GetWaveform()) != 64 {
+		t.Fatalf("expected 64-byte waveform, got %d", len(a.GetWaveform()))
+	}
+}
+
+func TestBuildAudioOmitsEmptyWaveform(t *testing.T) {
+	m := BuildAudio(whatsmeow.UploadResponse{URL: "u"}, 4, nil)
+	if m.GetAudioMessage().GetWaveform() != nil {
+		t.Fatalf("expected nil waveform: %v", m)
 	}
 }
 
