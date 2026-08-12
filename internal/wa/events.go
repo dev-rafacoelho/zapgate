@@ -95,17 +95,20 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 		d.Type, d.Text = "text", extractText(msg)
 		d.QuotedID = ext.GetContextInfo().GetStanzaID()
 		d.Forwarded = isForwarded(ext.GetContextInfo())
+		d.Referral = referralFrom(ext.GetContextInfo())
 	case msg.GetImageMessage() != nil:
 		m := msg.GetImageMessage()
 		d.Type, d.Text = "image", m.GetCaption()
 		d.QuotedID = m.GetContextInfo().GetStanzaID()
 		d.Forwarded = isForwarded(m.GetContextInfo())
+		d.Referral = referralFrom(m.GetContextInfo())
 		d.Media, mk = mediaParts(instance, info.ID, "image", m.GetMimetype(), "", m)
 	case msg.GetVideoMessage() != nil:
 		m := msg.GetVideoMessage()
 		d.Type, d.Text = "video", m.GetCaption()
 		d.QuotedID = m.GetContextInfo().GetStanzaID()
 		d.Forwarded = isForwarded(m.GetContextInfo())
+		d.Referral = referralFrom(m.GetContextInfo())
 		d.Media, mk = mediaParts(instance, info.ID, "video", m.GetMimetype(), "", m)
 	case msg.GetAudioMessage() != nil:
 		m := msg.GetAudioMessage()
@@ -170,6 +173,28 @@ func MapMessage(instance string, evt *events.Message) (model.Event, *model.Media
 // forwarded (either the boolean flag or a positive forwarding score).
 func isForwarded(ci *waE2E.ContextInfo) bool {
 	return ci.GetIsForwarded() || ci.GetForwardingScore() > 0
+}
+
+// referralFrom maps ContextInfo.ExternalAdReply (the click-to-WhatsApp ad
+// context WhatsApp attaches to the first message sent from an ad) into the
+// webhook payload. Nil when the message did not come from an ad — the JSON
+// field is omitted entirely in that case.
+func referralFrom(ci *waE2E.ContextInfo) *model.ReferralInfo {
+	ad := ci.GetExternalAdReply()
+	if ad == nil {
+		return nil
+	}
+	r := &model.ReferralInfo{
+		Title:      ad.GetTitle(),
+		Body:       ad.GetBody(),
+		SourceURL:  ad.GetSourceURL(),
+		SourceID:   ad.GetSourceID(),
+		SourceType: ad.GetSourceType(),
+	}
+	if *r == (model.ReferralInfo{}) {
+		return nil
+	}
+	return r
 }
 
 var (

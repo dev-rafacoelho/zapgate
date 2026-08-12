@@ -64,7 +64,19 @@ type MessageData struct {
 	Forwarded  bool          `json:"forwarded,omitempty"`
 	Contact    *ContactCard  `json:"contact,omitempty"`
 	Location   *LocationInfo `json:"location,omitempty"`
+	Referral   *ReferralInfo `json:"referral,omitempty"`
 	Timestamp  int64         `json:"timestamp"`
+}
+
+// ReferralInfo carries the click-to-WhatsApp ad context attached to the first
+// message a customer sends after tapping an ad (ContextInfo.ExternalAdReply).
+// Consumers use it to route the conversation by campaign.
+type ReferralInfo struct {
+	Title      string `json:"title,omitempty"`
+	Body       string `json:"body,omitempty"`
+	SourceURL  string `json:"sourceUrl,omitempty"`
+	SourceID   string `json:"sourceId,omitempty"`
+	SourceType string `json:"sourceType,omitempty"`
 }
 
 // ContactCard is the parsed payload of a received contact (vCard) message.
