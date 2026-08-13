@@ -12,6 +12,7 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/skip2/go-qrcode"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waCompanionReg"
 	waStore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -136,6 +137,15 @@ func (m *Manager) connect(s *session, deviceJID string) {
 		dev = m.container.NewDevice()
 	}
 	client := whatsmeow.NewClient(dev, waLog.Stdout("wa-"+s.name, "WARN", false))
+	// Sem isto (default false), o whatsmeow aplica o catálogo de etiquetas do
+	// WhatsApp Business na store interna durante o FULL SYNC mas NÃO emite os
+	// eventos LabelEdit/LabelAssociationChat (ver appstate.go:70 no whatsmeow:
+	// `if fullSync && !cli.EmitAppStateEventsOnFullSync { eventsToDispatchPtr = nil }`).
+	// Resultado: `label.edit` nunca virava webhook, `wa_labels` ficava vazio no
+	// backend e nenhuma etiqueta materializava em tag. As outras coleções de
+	// app-state (mute/pin/archive/...) não têm case no handleEvent, então ligar
+	// isto só passa a emitir label.edit/chat.label — sem tráfego novo de outros tipos.
+	client.EmitAppStateEventsOnFullSync = true
 	client.AddEventHandler(func(raw any) { m.handleEvent(s, raw) })
 	s.mu.Lock()
 	s.client = client
@@ -448,6 +458,24 @@ func (m *Manager) connectedClient(name string) (*session, *whatsmeow.Client, err
 		return nil, nil, model.ErrNotConnected
 	}
 	return s, client, nil
+}
+
+// ResyncLabels força um full re-sync da coleção de app-state `regular` (onde o
+// whatsmeow guarda as etiquetas do WhatsApp Business — ver appstate/encode.go,
+// BuildLabelEdit/BuildLabelChat usam WAPatchRegular). Com fullSync=true a versão
+// cacheada é apagada e todos os patches re-baixados; combinado com
+// EmitAppStateEventsOnFullSync=true (setado em connect), isso reemite
+// label.edit/chat.label (fromFullSync=true) para o backend materializar.
+//
+// Usado para números JÁ conectados, cujo reconnect faz só sync incremental e
+// portanto não reemite o catálogo de etiquetas pré-existente. É idempotente do
+// lado do backend, então pode ser chamado mais de uma vez sem efeito colateral.
+func (m *Manager) ResyncLabels(ctx context.Context, name string) error {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return err
+	}
+	return client.FetchAppState(ctx, appstate.WAPatchRegular, true, false)
 }
 
 func (m *Manager) SendText(ctx context.Context, name, to, text, quotedID string) (model.SendResult, error) {

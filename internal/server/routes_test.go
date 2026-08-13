@@ -134,6 +134,15 @@ func (f *fakeManager) Groups(_ context.Context, name string) ([]model.Group, err
 		},
 	}}, nil
 }
+func (f *fakeManager) ResyncLabels(_ context.Context, name string) error {
+	if name == "ghost" {
+		return model.ErrNotFound
+	}
+	if name == "off" {
+		return model.ErrNotConnected
+	}
+	return nil
+}
 func (f *fakeManager) GroupInfo(_ context.Context, name, jid string) (model.Group, error) {
 	if jid == "ghost@g.us" {
 		return model.Group{}, model.ErrNotFound
@@ -631,6 +640,24 @@ func TestGroupInfoRoute(t *testing.T) {
 	rec, body = do(t, ts, "GET", "/instances/a/groups/ghost@g.us", "secret", nil)
 	if rec.Code != 404 || body["error"].(map[string]any)["code"] != "not_found" {
 		t.Fatalf("want 404 not_found, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestResyncLabelsRoute(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+	rec, body := do(t, ts, "POST", "/instances/a/labels/resync", "secret", nil)
+	if rec.Code != 200 || body["status"] != "resyncing" {
+		t.Fatalf("want 200 status=resyncing, got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances/ghost/labels/resync", "secret", nil)
+	if rec.Code != 404 || body["error"].(map[string]any)["code"] != "not_found" {
+		t.Fatalf("want 404 not_found, got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances/off/labels/resync", "secret", nil)
+	if rec.Code != 409 || body["error"].(map[string]any)["code"] != "instance_not_connected" {
+		t.Fatalf("want 409 instance_not_connected, got %d: %s", rec.Code, rec.Body)
 	}
 }
 

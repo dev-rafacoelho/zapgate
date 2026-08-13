@@ -30,6 +30,7 @@ type Manager interface {
 	Delete(ctx context.Context, name string) error
 	SetWebhook(ctx context.Context, name, url string) error
 	Connect(ctx context.Context, name string) error
+	ResyncLabels(ctx context.Context, name string) error
 	SendText(ctx context.Context, name, to, text, quotedID string) (model.SendResult, error)
 	SendMedia(ctx context.Context, name, to, mediaType, mimeType, caption, fileName string, data []byte) (model.SendResult, error)
 	SendAudio(ctx context.Context, name, to string, data []byte) (model.SendResult, error)
@@ -176,6 +177,19 @@ func New(d Deps) *http.Server {
 				return
 			}
 			writeJSON(w, 200, map[string]string{"status": "connecting"})
+		})
+
+		// Força um full re-sync da coleção de app-state onde ficam as etiquetas
+		// (regular), reemitindo label.edit/chat.label para o backend materializar.
+		// Necessário para números JÁ conectados, cujo reconnect faz só sync
+		// incremental e não reemite o catálogo. Conexões novas já se resolvem
+		// sozinhas via EmitAppStateEventsOnFullSync no full sync inicial.
+		r.Post("/instances/{name}/labels/resync", func(w http.ResponseWriter, req *http.Request) {
+			if err := d.Manager.ResyncLabels(req.Context(), chi.URLParam(req, "name")); err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "resyncing"})
 		})
 
 		r.Post("/instances/{name}/messages/text", func(w http.ResponseWriter, req *http.Request) {
