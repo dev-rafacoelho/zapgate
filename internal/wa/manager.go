@@ -485,6 +485,26 @@ func (m *Manager) ResyncLabels(ctx context.Context, name string) error {
 	return client.FetchAppState(ctx, appstate.WAPatchRegular, true, false)
 }
 
+func (m *Manager) SetLabel(ctx context.Context, name, labelID, labelName string, color int, deleted bool) error {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return err
+	}
+	return client.SendAppState(ctx, appstate.BuildLabelEdit(labelID, labelName, int32(color), deleted))
+}
+
+func (m *Manager) SetChatLabel(ctx context.Context, name, chatJID, labelID string, labeled bool) error {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return err
+	}
+	jid, err := types.ParseJID(chatJID)
+	if err != nil {
+		return model.ErrBadRequest
+	}
+	return client.SendAppState(ctx, appstate.BuildLabelChat(jid, labelID, labeled))
+}
+
 func (m *Manager) SendText(ctx context.Context, name, to, text, quotedID string, linkPreview bool) (model.SendResult, error) {
 	_, client, err := m.connectedClient(name)
 	if err != nil {

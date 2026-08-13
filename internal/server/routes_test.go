@@ -143,6 +143,24 @@ func (f *fakeManager) ResyncLabels(_ context.Context, name string) error {
 	}
 	return nil
 }
+func (f *fakeManager) SetLabel(_ context.Context, name, labelID, labelName string, color int, deleted bool) error {
+	if name == "ghost" {
+		return model.ErrNotFound
+	}
+	if name == "off" {
+		return model.ErrNotConnected
+	}
+	return nil
+}
+func (f *fakeManager) SetChatLabel(_ context.Context, name, chatJID, labelID string, labeled bool) error {
+	if name == "ghost" {
+		return model.ErrNotFound
+	}
+	if chatJID == "bad" {
+		return model.ErrBadRequest
+	}
+	return nil
+}
 func (f *fakeManager) GroupInfo(_ context.Context, name, jid string) (model.Group, error) {
 	if jid == "ghost@g.us" {
 		return model.Group{}, model.ErrNotFound
@@ -658,6 +676,33 @@ func TestResyncLabelsRoute(t *testing.T) {
 	rec, body = do(t, ts, "POST", "/instances/off/labels/resync", "secret", nil)
 	if rec.Code != 409 || body["error"].(map[string]any)["code"] != "instance_not_connected" {
 		t.Fatalf("want 409 instance_not_connected, got %d: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestLabelWriteRoutes(t *testing.T) {
+	fm, ts := newTestServer()
+	defer ts.Close()
+	fm.instances["a"] = model.Instance{Name: "a"}
+
+	rec, body := do(t, ts, "POST", "/instances/a/labels", "secret",
+		map[string]any{"labelId": "5", "name": "VENDAS", "color": 12})
+	if rec.Code != 200 || body["status"] != "ok" {
+		t.Fatalf("SetLabel: got %d: %s", rec.Code, rec.Body)
+	}
+	rec, _ = do(t, ts, "POST", "/instances/ghost/labels", "secret",
+		map[string]any{"labelId": "5", "name": "X"})
+	if rec.Code != 404 {
+		t.Fatalf("SetLabel ghost: want 404, got %d", rec.Code)
+	}
+	rec, body = do(t, ts, "POST", "/instances/a/labels/chat", "secret",
+		map[string]any{"chatJid": "5511999999999@s.whatsapp.net", "labelId": "5", "labeled": true})
+	if rec.Code != 200 || body["status"] != "ok" {
+		t.Fatalf("SetChatLabel: got %d: %s", rec.Code, rec.Body)
+	}
+	rec, body = do(t, ts, "POST", "/instances/a/labels/chat", "secret",
+		map[string]any{"chatJid": "bad", "labelId": "5", "labeled": true})
+	if rec.Code != 422 || body["error"].(map[string]any)["code"] != "invalid_body" {
+		t.Fatalf("SetChatLabel bad jid: want 422, got %d: %s", rec.Code, rec.Body)
 	}
 }
 

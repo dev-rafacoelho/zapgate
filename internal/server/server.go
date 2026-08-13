@@ -31,6 +31,8 @@ type Manager interface {
 	SetWebhook(ctx context.Context, name, url string) error
 	Connect(ctx context.Context, name string) error
 	ResyncLabels(ctx context.Context, name string) error
+	SetLabel(ctx context.Context, name, labelID, labelName string, color int, deleted bool) error
+	SetChatLabel(ctx context.Context, name, chatJID, labelID string, labeled bool) error
 	SendText(ctx context.Context, name, to, text, quotedID string, linkPreview bool) (model.SendResult, error)
 	SendMedia(ctx context.Context, name, to, mediaType, mimeType, caption, fileName string, data []byte) (model.SendResult, error)
 	SendAudio(ctx context.Context, name, to string, data []byte) (model.SendResult, error)
@@ -190,6 +192,45 @@ func New(d Deps) *http.Server {
 				return
 			}
 			writeJSON(w, 200, map[string]string{"status": "resyncing"})
+		})
+
+		r.Post("/instances/{name}/labels", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				LabelID string `json:"labelId"`
+				Name    string `json:"name"`
+				Color   int    `json:"color"`
+				Deleted bool   `json:"deleted"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.LabelID == "" {
+				writeErr(w, 422, "invalid_body", "labelId is required")
+				return
+			}
+			if err := d.Manager.SetLabel(req.Context(), chi.URLParam(req, "name"), body.LabelID, body.Name, body.Color, body.Deleted); err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "ok"})
+		})
+
+		r.Post("/instances/{name}/labels/chat", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				ChatJID string `json:"chatJid"`
+				LabelID string `json:"labelId"`
+				Labeled bool   `json:"labeled"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.ChatJID == "" || body.LabelID == "" {
+				writeErr(w, 422, "invalid_body", "chatJid and labelId are required")
+				return
+			}
+			if err := d.Manager.SetChatLabel(req.Context(), chi.URLParam(req, "name"), body.ChatJID, body.LabelID, body.Labeled); err != nil {
+				if errors.Is(err, model.ErrBadRequest) {
+					writeErr(w, 422, "invalid_body", "invalid chatJid")
+					return
+				}
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "ok"})
 		})
 
 		r.Post("/instances/{name}/messages/text", func(w http.ResponseWriter, req *http.Request) {
