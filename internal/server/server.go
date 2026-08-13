@@ -31,7 +31,7 @@ type Manager interface {
 	SetWebhook(ctx context.Context, name, url string) error
 	Connect(ctx context.Context, name string) error
 	ResyncLabels(ctx context.Context, name string) error
-	SendText(ctx context.Context, name, to, text, quotedID string) (model.SendResult, error)
+	SendText(ctx context.Context, name, to, text, quotedID string, linkPreview bool) (model.SendResult, error)
 	SendMedia(ctx context.Context, name, to, mediaType, mimeType, caption, fileName string, data []byte) (model.SendResult, error)
 	SendAudio(ctx context.Context, name, to string, data []byte) (model.SendResult, error)
 	SendSticker(ctx context.Context, name, to string, data []byte) (model.SendResult, error)
@@ -197,12 +197,17 @@ func New(d Deps) *http.Server {
 				To       string `json:"to"`
 				Text     string `json:"text"`
 				QuotedID string `json:"quotedId"`
+				// Cartão de link preview (título/descrição/miniatura) quando o
+				// texto contém URL — ligado por padrão; false desliga. Ponteiro
+				// para distinguir "ausente" (default true) de "false" explícito.
+				LinkPreview *bool `json:"linkPreview"`
 			}
 			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.To == "" || body.Text == "" {
 				writeErr(w, 422, "invalid_body", "to and text are required")
 				return
 			}
-			res, err := d.Manager.SendText(req.Context(), chi.URLParam(req, "name"), body.To, body.Text, body.QuotedID)
+			preview := body.LinkPreview == nil || *body.LinkPreview
+			res, err := d.Manager.SendText(req.Context(), chi.URLParam(req, "name"), body.To, body.Text, body.QuotedID, preview)
 			if err != nil {
 				mapErr(w, err)
 				return

@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"go.mau.fi/whatsmeow"
+
+	"github.com/zapprobr/zapgate/internal/linkpreview"
 )
 
 func TestBuildTextPlain(t *testing.T) {
@@ -19,6 +21,32 @@ func TestBuildTextQuoted(t *testing.T) {
 	ext := m.GetExtendedTextMessage()
 	if ext.GetText() != "oi" || ext.GetContextInfo().GetStanzaID() != "MSGID" {
 		t.Fatalf("bad quoted: %v", m)
+	}
+}
+
+func TestBuildTextPreview(t *testing.T) {
+	p := &linkpreview.Preview{
+		URL: "https://maps.app.goo.gl/x", CanonicalURL: "https://google.com/maps/place/y",
+		Title: "Gran Canario", Description: "Bairro planejado", Thumbnail: []byte{0xff, 0xd8},
+	}
+	m := BuildTextPreview("Segue https://maps.app.goo.gl/x", "", p)
+	ext := m.GetExtendedTextMessage()
+	if ext.GetText() != "Segue https://maps.app.goo.gl/x" || ext.GetMatchedText() != p.URL ||
+		ext.GetTitle() != "Gran Canario" ||
+		ext.GetDescription() != "Bairro planejado" || string(ext.GetJPEGThumbnail()) != "\xff\xd8" {
+		t.Fatalf("bad preview: %v", m)
+	}
+	if ext.GetContextInfo().GetStanzaID() != "" {
+		t.Fatalf("sem quote não deve ter ContextInfo: %v", m)
+	}
+}
+
+func TestBuildTextPreviewQuoted(t *testing.T) {
+	p := &linkpreview.Preview{URL: "https://x.com", CanonicalURL: "https://x.com", Title: "X"}
+	m := BuildTextPreview("https://x.com", "MSGID", p)
+	ext := m.GetExtendedTextMessage()
+	if ext.GetTitle() != "X" || ext.GetContextInfo().GetStanzaID() != "MSGID" {
+		t.Fatalf("bad quoted preview: %v", m)
 	}
 }
 

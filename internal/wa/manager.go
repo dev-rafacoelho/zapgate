@@ -21,6 +21,7 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/zapprobr/zapgate/internal/linkpreview"
 	"github.com/zapprobr/zapgate/internal/media"
 	"github.com/zapprobr/zapgate/internal/model"
 	"github.com/zapprobr/zapgate/internal/store"
@@ -66,6 +67,9 @@ type Manager struct {
 	store     *store.Store
 	disp      *webhook.Dispatcher
 	container *sqlstore.Container
+	// Cache de link previews por URL — disparo em massa com o mesmo link
+	// busca a página uma vez só (ver internal/linkpreview).
+	previews *linkpreview.Cache
 }
 
 // NewManager opens the whatsmeow sqlstore container on the given Postgres
@@ -85,7 +89,10 @@ func NewManager(st *store.Store, disp *webhook.Dispatcher, databaseURL string, d
 	if err != nil {
 		return nil, fmt.Errorf("open whatsmeow sqlstore: %w", err)
 	}
-	return &Manager{sessions: map[string]*session{}, store: st, disp: disp, container: container}, nil
+	return &Manager{
+		sessions: map[string]*session{}, store: st, disp: disp, container: container,
+		previews: linkpreview.NewCache(time.Hour),
+	}, nil
 }
 
 func (m *Manager) get(name string) (*session, error) {
@@ -478,7 +485,7 @@ func (m *Manager) ResyncLabels(ctx context.Context, name string) error {
 	return client.FetchAppState(ctx, appstate.WAPatchRegular, true, false)
 }
 
-func (m *Manager) SendText(ctx context.Context, name, to, text, quotedID string) (model.SendResult, error) {
+func (m *Manager) SendText(ctx context.Context, name, to, text, quotedID string, linkPreview bool) (model.SendResult, error) {
 	_, client, err := m.connectedClient(name)
 	if err != nil {
 		return model.SendResult{}, err
@@ -487,7 +494,21 @@ func (m *Manager) SendText(ctx context.Context, name, to, text, quotedID string)
 	if err != nil {
 		return model.SendResult{}, err
 	}
-	resp, err := client.SendMessage(ctx, jid, BuildText(text, quotedID))
+	msg := BuildText(text, quotedID)
+	// Link preview (cartão com título/descrição/miniatura, como o celular
+	// monta): best-effort com timeout curto — qualquer falha manda o texto
+	// puro de sempre, nunca um erro para o cliente.
+	if linkPreview {
+		if u := linkpreview.FindURL(text); u != "" {
+			if p, perr := m.previews.Get(ctx, u); perr == nil {
+				msg = BuildTextPreview(text, quotedID, p)
+			} else {
+				slog.Debug("link preview indisponível — enviando texto puro",
+					"instance", name, "url", u, "err", perr)
+			}
+		}
+	}
+	resp, err := client.SendMessage(ctx, jid, msg)
 	if err != nil {
 		return model.SendResult{}, err
 	}

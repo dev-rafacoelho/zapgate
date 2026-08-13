@@ -26,7 +26,7 @@ func TestHealthCounts(t *testing.T) {
 func TestSendTextNotConnected(t *testing.T) {
 	m := newTestManager()
 	m.sessions["a"] = &session{status: model.StatusQRPending}
-	if _, err := m.SendText(t.Context(), "a", "5511999999999", "oi", ""); err != model.ErrNotConnected {
+	if _, err := m.SendText(t.Context(), "a", "5511999999999", "oi", "", true); err != model.ErrNotConnected {
 		t.Fatalf("want ErrNotConnected, got %v", err)
 	}
 }
@@ -133,7 +133,7 @@ func TestMarkReadUnknownInstance(t *testing.T) {
 
 func TestSendTextUnknownInstance(t *testing.T) {
 	m := newTestManager()
-	if _, err := m.SendText(t.Context(), "ghost", "5511999999999", "oi", ""); err != model.ErrNotFound {
+	if _, err := m.SendText(t.Context(), "ghost", "5511999999999", "oi", "", true); err != model.ErrNotFound {
 		t.Fatalf("want ErrNotFound, got %v", err)
 	}
 }

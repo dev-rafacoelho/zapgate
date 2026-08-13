@@ -50,7 +50,7 @@ func (f *fakeManager) Connect(_ context.Context, name string) error {
 	}
 	return nil
 }
-func (f *fakeManager) SendText(_ context.Context, name, to, text, q string) (model.SendResult, error) {
+func (f *fakeManager) SendText(_ context.Context, name, to, text, q string, _ bool) (model.SendResult, error) {
 	if name == "off" {
 		return model.SendResult{}, model.ErrNotConnected
 	}

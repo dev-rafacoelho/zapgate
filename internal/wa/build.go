@@ -8,6 +8,7 @@ import (
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/zapprobr/zapgate/internal/linkpreview"
 	"github.com/zapprobr/zapgate/internal/model"
 )
 
@@ -24,6 +25,34 @@ func BuildText(text, quotedID string) *waE2E.Message {
 			QuotedMessage: &waE2E.Message{Conversation: proto.String("")},
 		},
 	}}
+}
+
+// BuildTextPreview builds an extended text message carrying a link-preview
+// card (title/description/thumbnail) — o que o celular monta sozinho ao
+// colar um link. `p` é obrigatório aqui; quem decide degradar para BuildText
+// é o caller (Manager.SendText), quando o fetch do preview falha.
+func BuildTextPreview(text, quotedID string, p *linkpreview.Preview) *waE2E.Message {
+	// Obs.: o proto desta versão do whatsmeow não expõe canonicalURL no
+	// ExtendedTextMessage — MatchedText (a URL como digitada) é o que o
+	// app usa para casar o cartão com o link do texto.
+	ext := &waE2E.ExtendedTextMessage{
+		Text:        proto.String(text),
+		MatchedText: proto.String(p.URL),
+		Title:       proto.String(p.Title),
+	}
+	if p.Description != "" {
+		ext.Description = proto.String(p.Description)
+	}
+	if len(p.Thumbnail) > 0 {
+		ext.JPEGThumbnail = p.Thumbnail
+	}
+	if quotedID != "" {
+		ext.ContextInfo = &waE2E.ContextInfo{
+			StanzaID:      proto.String(quotedID),
+			QuotedMessage: &waE2E.Message{Conversation: proto.String("")},
+		}
+	}
+	return &waE2E.Message{ExtendedTextMessage: ext}
 }
 
 // UploadKind maps a mediaType string to the whatsmeow.MediaType used for upload.
