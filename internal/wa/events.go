@@ -316,3 +316,27 @@ func MapGroupInfo(instance string, evt *events.GroupInfo) model.Event {
 	}
 	return model.Event{Event: "group.update", Instance: instance, Timestamp: evt.Timestamp.Unix(), Data: d}
 }
+
+// MapLabelEdit converte a edição de etiqueta do WhatsApp Business num evento
+// "label.edit" de webhook.
+func MapLabelEdit(instance string, evt *events.LabelEdit) model.Event {
+	d := model.LabelEditData{LabelID: evt.LabelID, FromFullSync: evt.FromFullSync}
+	if a := evt.Action; a != nil {
+		d.Name = a.GetName()
+		d.Color = a.GetColor()
+		d.Deleted = a.GetDeleted()
+	}
+	return model.Event{Event: "label.edit", Instance: instance, Timestamp: evt.Timestamp.Unix(), Data: d}
+}
+
+// MapChatLabel converte a (des)etiquetagem de um chat num evento "chat.label".
+// chatJID chega JÁ resolvido de LID para telefone pelo caller (handleEvent) —
+// mesma razão do fillLIDAlts: @lid no webhook não casa contato no backend.
+func MapChatLabel(instance string, chatJID string, evt *events.LabelAssociationChat) model.Event {
+	labeled := false
+	if a := evt.Action; a != nil {
+		labeled = a.GetLabeled()
+	}
+	return model.Event{Event: "chat.label", Instance: instance, Timestamp: evt.Timestamp.Unix(),
+		Data: model.ChatLabelData{ChatJID: chatJID, LabelID: evt.LabelID, Labeled: labeled, FromFullSync: evt.FromFullSync}}
+}

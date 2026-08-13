@@ -232,6 +232,10 @@ func (m *Manager) handleEvent(s *session, raw any) {
 		}
 	case *events.GroupInfo:
 		m.emit(s, MapGroupInfo(s.name, evt))
+	case *events.LabelEdit:
+		m.emit(s, MapLabelEdit(s.name, evt))
+	case *events.LabelAssociationChat:
+		m.emit(s, MapChatLabel(s.name, labelChatJID(s, evt.JID), evt))
 	}
 }
 
@@ -258,6 +262,25 @@ func fillLIDAlts(s *session, src *types.MessageSource) {
 			src.RecipientAlt = pn
 		}
 	}
+}
+
+// labelChatJID resolve o chat de uma associação de etiqueta para o JID de
+// telefone quando o evento chega endereçado por LID (Server==HiddenUserServer).
+// Sem par no lidmap, devolve como veio — o backend ignora o que não casar.
+func labelChatJID(s *session, jid types.JID) string {
+	if jid.Server != types.HiddenUserServer {
+		return jid.String()
+	}
+	s.mu.RLock()
+	client := s.client
+	s.mu.RUnlock()
+	if client == nil || client.Store == nil {
+		return jid.String()
+	}
+	if pn, err := client.Store.LIDs.GetPNForLID(context.Background(), jid); err == nil && !pn.IsEmpty() {
+		return pn.String()
+	}
+	return jid.String()
 }
 
 // BootReconnect restores every instance saved in the store and connects each

@@ -7,6 +7,7 @@ import (
 
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	waSyncAction "go.mau.fi/whatsmeow/proto/waSyncAction"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
@@ -457,5 +458,59 @@ func TestMapNotForwardedByDefault(t *testing.T) {
 	d := e.Data.(model.MessageData)
 	if d.Forwarded {
 		t.Fatalf("want forwarded=false, got %+v", d)
+	}
+}
+
+func TestMapLabelEdit(t *testing.T) {
+	evt := &events.LabelEdit{
+		LabelID:   "7",
+		Timestamp: time.Unix(1751545200, 0),
+		Action:    &waSyncAction.LabelEditAction{Name: proto.String("VIP"), Color: proto.Int32(3)},
+	}
+	e := MapLabelEdit("inst", evt)
+	if e.Event != "label.edit" || e.Instance != "inst" || e.Timestamp != 1751545200 {
+		t.Fatalf("envelope: %+v", e)
+	}
+	d := e.Data.(model.LabelEditData)
+	if d.LabelID != "7" || d.Name != "VIP" || d.Color != 3 || d.Deleted {
+		t.Fatalf("data: %+v", d)
+	}
+}
+
+func TestMapLabelEditDeleted(t *testing.T) {
+	evt := &events.LabelEdit{
+		LabelID: "7", Timestamp: time.Unix(1751545200, 0),
+		Action: &waSyncAction.LabelEditAction{Name: proto.String("VIP"), Deleted: proto.Bool(true)},
+	}
+	d := MapLabelEdit("inst", evt).Data.(model.LabelEditData)
+	if !d.Deleted {
+		t.Fatalf("data: %+v", d)
+	}
+}
+
+func TestMapChatLabel(t *testing.T) {
+	evt := &events.LabelAssociationChat{
+		JID:       types.NewJID("5566999562005", types.DefaultUserServer),
+		Timestamp: time.Unix(1751545200, 0), LabelID: "7",
+		Action: &waSyncAction.LabelAssociationAction{Labeled: proto.Bool(true)},
+	}
+	e := MapChatLabel("inst", "5566999562005@s.whatsapp.net", evt)
+	if e.Event != "chat.label" {
+		t.Fatalf("envelope: %+v", e)
+	}
+	d := e.Data.(model.ChatLabelData)
+	if d.ChatJID != "5566999562005@s.whatsapp.net" || d.LabelID != "7" || !d.Labeled {
+		t.Fatalf("data: %+v", d)
+	}
+}
+
+func TestMapChatLabelUnlabeled(t *testing.T) {
+	evt := &events.LabelAssociationChat{
+		JID:       types.NewJID("5566999562005", types.DefaultUserServer),
+		Timestamp: time.Unix(1751545200, 0), LabelID: "7",
+		Action: &waSyncAction.LabelAssociationAction{Labeled: proto.Bool(false)},
+	}
+	if d := MapChatLabel("inst", "x@s.whatsapp.net", evt).Data.(model.ChatLabelData); d.Labeled {
+		t.Fatalf("data: %+v", d)
 	}
 }

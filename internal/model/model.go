@@ -196,6 +196,25 @@ type GroupUpdateData struct {
 	Demote  []string `json:"demote,omitempty"`
 }
 
+// LabelEditData é o payload de "label.edit" — etiqueta do WhatsApp Business
+// criada/renomeada/recolorida/apagada no celular. É a ÚNICA fonte do nome e
+// da cor; as associações (chat.label) referenciam a etiqueta só pelo id.
+type LabelEditData struct {
+	LabelID      string `json:"labelId"`
+	Name         string `json:"name,omitempty"`
+	Color        int32  `json:"color"`
+	Deleted      bool   `json:"deleted,omitempty"`
+	FromFullSync bool   `json:"fromFullSync,omitempty"`
+}
+
+// ChatLabelData é o payload de "chat.label" — um chat ganhou/perdeu etiqueta.
+type ChatLabelData struct {
+	ChatJID      string `json:"chatJid"`
+	LabelID      string `json:"labelId"`
+	Labeled      bool   `json:"labeled"`
+	FromFullSync bool   `json:"fromFullSync,omitempty"`
+}
+
 // Group describes a WhatsApp group chat: its identity, metadata, and current
 // member list. Participants is always a non-nil array, even when empty.
 type Group struct {
