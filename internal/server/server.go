@@ -54,7 +54,11 @@ type Deps struct {
 	Port    string
 }
 
-const maxBody = 64 << 20 // 64 MB (media base64)
+// Teto de corpo: precisa comportar o MAIOR upload que o backend aceita
+// (50 MB de mídia) DEPOIS da inflação do base64 (~4/3 + envelope JSON).
+// 64 MB cortava um PDF de ~48+ MB no meio e o decode falhava com o 422
+// genérico "to and mediaType are required" — o corpo truncado nem parseava.
+const maxBody = 96 << 20 // 96 MB (50 MB de mídia em base64, com folga)
 
 func New(d Deps) *http.Server {
 	r := chi.NewRouter()
@@ -202,7 +206,14 @@ func New(d Deps) *http.Server {
 				FileName  string `json:"fileName"`
 				MimeType  string `json:"mimeType"`
 			}
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.To == "" || body.MediaType == "" {
+			// Decode e validação SEPARADOS: um corpo truncado pelo maxBody
+			// falha no decode, e responder "to and mediaType are required"
+			// mandava quem debugava para o campo errado.
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+				writeErr(w, 422, "invalid_body", "malformed or truncated JSON body (too large?): "+err.Error())
+				return
+			}
+			if body.To == "" || body.MediaType == "" {
 				writeErr(w, 422, "invalid_body", "to and mediaType are required")
 				return
 			}
