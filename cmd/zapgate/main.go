@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"time"
 
+	sentryhttp "github.com/getsentry/sentry-go/http"
+
 	"github.com/zapprobr/zapgate/internal/config"
 	"github.com/zapprobr/zapgate/internal/server"
 	"github.com/zapprobr/zapgate/internal/store"
@@ -26,7 +28,18 @@ func main() {
 	if cfg.LogLevel == "debug" {
 		lvl = slog.LevelDebug
 	}
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lvl})))
+	var logHandler slog.Handler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lvl})
+	// Com SENTRY_DSN setado, todo slog.Error também vira evento no
+	// GlitchTip (ver sentrylog.go); sem a env, nada muda.
+	sentryOn := initSentry(cfg.SentryDSN, cfg.SentryEnv)
+	if sentryOn {
+		defer flushSentry()
+		logHandler = sentrySlogHandler{inner: logHandler}
+	}
+	slog.SetDefault(slog.New(logHandler))
+	if sentryOn {
+		slog.Info("sentry error tracking enabled")
+	}
 
 	ctx := context.Background()
 	st, err := store.Open(ctx, cfg.DatabaseURL)
@@ -65,6 +78,11 @@ func main() {
 	}()
 
 	srv := server.New(server.Deps{APIKey: cfg.APIKey, Manager: mgr, Port: cfg.Port})
+	if sentryOn {
+		// Panic em handler vira evento com stack trace; Repanic devolve o
+		// panic pro net/http, que já responde/loga como sempre fez.
+		srv.Handler = sentryhttp.New(sentryhttp.Options{Repanic: true}).Handle(srv.Handler)
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("zapgate listening", "port", cfg.Port)

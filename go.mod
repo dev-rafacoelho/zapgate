@@ -3,6 +3,7 @@ module github.com/zapprobr/zapgate
 go 1.26.4
 
 require (
+	github.com/getsentry/sentry-go v0.48.0
 	github.com/go-chi/chi/v5 v5.3.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/lib/pq v1.12.3
