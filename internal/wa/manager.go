@@ -493,6 +493,29 @@ func (m *Manager) SetLabel(ctx context.Context, name, labelID, labelName string,
 	return client.SendAppState(ctx, appstate.BuildLabelEdit(labelID, labelName, int32(color), deleted))
 }
 
+// lidForPN é o pedaço do lidmap do whatsmeow que a tradução PN→LID usa —
+// interface própria para testar sem um Store real.
+type lidForPN interface {
+	GetLIDForPN(ctx context.Context, pn types.JID) (types.JID, error)
+}
+
+// chatLabelPatchJID resolve o chat de uma associação de etiqueta para o LID
+// quando o par existe no lidmap — o espelho EXATO de labelChatJID (entrada):
+// o aparelho grava as associações keyed por LID para contatos com LID, então
+// um patch keyed por PN cai num "chat" que o app não tem e a etiqueta nunca
+// aparece — sem erro nenhum, o servidor aceita o patch (era o bug do fluxo
+// que "não etiquetava no WhatsApp Business"). Sem par no lidmap (contato
+// sem LID), segue por PN como sempre foi.
+func chatLabelPatchJID(ctx context.Context, lids lidForPN, jid types.JID) types.JID {
+	if jid.Server != types.DefaultUserServer || lids == nil {
+		return jid
+	}
+	if lid, err := lids.GetLIDForPN(ctx, jid); err == nil && !lid.IsEmpty() {
+		return lid
+	}
+	return jid
+}
+
 func (m *Manager) SetChatLabel(ctx context.Context, name, chatJID, labelID string, labeled bool) error {
 	_, client, err := m.connectedClient(name)
 	if err != nil {
@@ -502,6 +525,7 @@ func (m *Manager) SetChatLabel(ctx context.Context, name, chatJID, labelID strin
 	if err != nil {
 		return model.ErrBadRequest
 	}
+	jid = chatLabelPatchJID(ctx, client.Store.LIDs, jid)
 	return client.SendAppState(ctx, appstate.BuildLabelChat(jid, labelID, labeled))
 }
 
