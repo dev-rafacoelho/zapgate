@@ -483,12 +483,20 @@ func (m *Manager) ResyncLabels(ctx context.Context, name string) (err error) {
 	if err != nil {
 		return err
 	}
+	start := time.Now()
+	m.store.Diag(context.Background(), "resync", "start inst="+name)
 	defer func() {
 		if rec := recover(); rec != nil {
 			err = fmt.Errorf("panic em FetchAppState: %v | %s", rec, shortStack())
 		}
+		m.store.Diag(context.Background(), "resync", fmt.Sprintf("end inst=%s t=%s err=%v",
+			name, time.Since(start).Round(time.Millisecond), err))
 	}()
-	return client.FetchAppState(ctx, appstate.WAPatchRegular, true, false)
+	// ctx próprio: o full sync pode levar mais que o timeout do proxy e não
+	// pode ser abortado no meio (ver sendLabelPatch).
+	opCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	return client.FetchAppState(opCtx, appstate.WAPatchRegular, true, false)
 }
 
 // sendLabelPatch roda um SendAppState de etiqueta em contexto PRÓPRIO,

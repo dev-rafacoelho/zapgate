@@ -612,7 +612,10 @@ func mapErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, model.ErrBadRequest):
 		writeErr(w, 422, "invalid_body", err.Error())
 	default:
-		writeErr(w, 502, "upstream_error", err.Error())
+		// 500, não 502: o proxy do EasyPanel substitui respostas 502/503 pela
+		// página HTML dele e ENGOLE a mensagem — foi assim que um "mismatching
+		// LTHash" do app-state ficou invisível por dias. 500 passa intacto.
+		writeErr(w, 500, "upstream_error", err.Error())
 	}
 }
 
