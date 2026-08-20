@@ -485,12 +485,30 @@ func (m *Manager) ResyncLabels(ctx context.Context, name string) error {
 	return client.FetchAppState(ctx, appstate.WAPatchRegular, true, false)
 }
 
+// sendLabelPatch roda um SendAppState de etiqueta em contexto PRÓPRIO,
+// desacoplado do request HTTP: a atualização de app-state pode precisar de
+// recuperação longa (aplicar patches em conflito baixados do servidor), e o
+// ctx do request morre quando o proxy corta a conexão — abortava a
+// recuperação NO MEIO, toda tentativa recomeçava do zero e o endpoint só
+// devolvia 502 para sempre. Com ctx próprio o trabalho termina mesmo que a
+// resposta HTTP se perca (o outbox do backend re-tenta; patch é idempotente).
+// Loga duração e erro — é o que enxergamos no EasyPanel quando algo travar.
+func sendLabelPatch(client *whatsmeow.Client, what, instance string, patch appstate.PatchInfo) error {
+	opCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	start := time.Now()
+	err := client.SendAppState(opCtx, patch)
+	slog.Info("label patch", "what", what, "instance", instance,
+		"took", time.Since(start).Round(time.Millisecond), "err", err)
+	return err
+}
+
 func (m *Manager) SetLabel(ctx context.Context, name, labelID, labelName string, color int, deleted bool) error {
 	_, client, err := m.connectedClient(name)
 	if err != nil {
 		return err
 	}
-	return client.SendAppState(ctx, appstate.BuildLabelEdit(labelID, labelName, int32(color), deleted))
+	return sendLabelPatch(client, "label.edit", name, appstate.BuildLabelEdit(labelID, labelName, int32(color), deleted))
 }
 
 // lidForPN é o pedaço do lidmap do whatsmeow que a tradução PN→LID usa —
@@ -526,7 +544,7 @@ func (m *Manager) SetChatLabel(ctx context.Context, name, chatJID, labelID strin
 		return model.ErrBadRequest
 	}
 	jid = chatLabelPatchJID(ctx, client.Store.LIDs, jid)
-	return client.SendAppState(ctx, appstate.BuildLabelChat(jid, labelID, labeled))
+	return sendLabelPatch(client, "chat.label", name, appstate.BuildLabelChat(jid, labelID, labeled))
 }
 
 func (m *Manager) SendText(ctx context.Context, name, to, text, quotedID string, linkPreview bool) (model.SendResult, error) {
