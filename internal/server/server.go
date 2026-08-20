@@ -33,6 +33,7 @@ type Manager interface {
 	SetWebhook(ctx context.Context, name, url string) error
 	Connect(ctx context.Context, name string) error
 	ResyncLabels(ctx context.Context, name string) error
+	RecoverLabels(ctx context.Context, name string) error
 	SetLabel(ctx context.Context, name, labelID, labelName string, color int, deleted bool) error
 	SetChatLabel(ctx context.Context, name, chatJID, labelID string, labeled bool) error
 	SendText(ctx context.Context, name, to, text, quotedID string, linkPreview bool) (model.SendResult, error)
@@ -219,6 +220,16 @@ func New(d Deps) *http.Server {
 			writeJSON(w, 200, map[string]string{"status": "resyncing"})
 		})
 
+		// Recuperação fatal da coleção de etiquetas: pede ao celular um
+		// snapshot íntegro (ver wa.Manager.RecoverLabels). Assíncrono — a
+		// resposta chega como mensagem peer e é aplicada pelo whatsmeow.
+		r.Post("/instances/{name}/labels/recover", func(w http.ResponseWriter, req *http.Request) {
+			if err := d.Manager.RecoverLabels(req.Context(), chi.URLParam(req, "name")); err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 202, map[string]string{"status": "requested"})
+		})
 		r.Post("/instances/{name}/labels", func(w http.ResponseWriter, req *http.Request) {
 			var body struct {
 				LabelID string `json:"labelId"`

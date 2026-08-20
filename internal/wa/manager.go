@@ -254,6 +254,12 @@ func (m *Manager) handleEvent(s *session, raw any) {
 		m.emit(s, MapLabelEdit(s.name, evt))
 	case *events.LabelAssociationChat:
 		m.emit(s, MapChatLabel(s.name, labelChatJID(s, evt.JID), evt))
+	case *events.AppStateSyncComplete:
+		m.store.Diag(context.Background(), "appstate", fmt.Sprintf(
+			"sync complete inst=%s name=%s version=%d recovery=%v", s.name, evt.Name, evt.Version, evt.Recovery))
+	case *events.AppStateSyncError:
+		m.store.Diag(context.Background(), "appstate", fmt.Sprintf(
+			"sync ERROR inst=%s name=%s full=%v err=%v", s.name, evt.Name, evt.FullSync, evt.Error))
 	}
 }
 
@@ -537,6 +543,28 @@ func shortStack() string {
 		st = st[:1500]
 	}
 	return st
+}
+
+// RecoverLabels pede ao CELULAR (aparelho primário) uma cópia nova e íntegra
+// da coleção de app-state `regular` (etiquetas) — o fluxo de "recuperação
+// fatal" do protocolo. É o conserto para um encadeamento quebrado no
+// servidor ("mismatching LTHash": um patch gravado com hash errado
+// inviabiliza todo sync estrito dali em diante, e full sync não resolve
+// porque o servidor serve o mesmo encadeamento). A resposta chega como
+// mensagem peer e o whatsmeow aplica sozinho (handleAppStateRecovery),
+// desde que a versão recebida seja maior que a local; o resultado aparece
+// como events.AppStateSyncComplete{Recovery:true} (gravado no diário).
+// NÃO confundir com BuildFatalAppStateExceptionNotification, que desloga
+// todos os aparelhos vinculados.
+func (m *Manager) RecoverLabels(ctx context.Context, name string) error {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return err
+	}
+	m.store.Diag(ctx, "recover", "request inst="+name)
+	resp, err := client.SendPeerMessage(ctx, whatsmeow.BuildAppStateRecoveryRequest(appstate.WAPatchRegular))
+	m.store.Diag(ctx, "recover", fmt.Sprintf("sent inst=%s id=%s err=%v", name, resp.ID, err))
+	return err
 }
 
 func (m *Manager) SetLabel(ctx context.Context, name, labelID, labelName string, color int, deleted bool) error {

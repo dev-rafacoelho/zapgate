@@ -134,6 +134,8 @@ func (f *fakeManager) Groups(_ context.Context, name string) ([]model.Group, err
 		},
 	}}, nil
 }
+func (f *fakeManager) RecoverLabels(_ context.Context, name string) error { return nil }
+
 func (f *fakeManager) ResyncLabels(_ context.Context, name string) error {
 	if name == "ghost" {
 		return model.ErrNotFound
