@@ -135,3 +135,13 @@ func (s *Store) PurgeOldMediaKeys(ctx context.Context) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM media_keys WHERE created_at < now() - interval '30 days'`)
 	return tag.RowsAffected(), err
 }
+
+
+// Diag grava um passo de diagnóstico em zapgate_diag — diário legível direto
+// no banco quando os logs do container não estão ao alcance. Best-effort:
+// nunca falha a operação principal.
+func (s *Store) Diag(ctx context.Context, what, msg string) {
+	_, _ = s.pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS zapgate_diag (
+		ts timestamptz NOT NULL DEFAULT now(), what text NOT NULL, msg text NOT NULL)`)
+	_, _ = s.pool.Exec(ctx, `INSERT INTO zapgate_diag (what, msg) VALUES ($1, $2)`, what, msg)
+}

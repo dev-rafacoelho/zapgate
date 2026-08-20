@@ -499,20 +499,27 @@ func (m *Manager) ResyncLabels(ctx context.Context, name string) (err error) {
 // devolvia 502 para sempre. Com ctx próprio o trabalho termina mesmo que a
 // resposta HTTP se perca (o outbox do backend re-tenta; patch é idempotente).
 // Loga duração e erro — é o que enxergamos no EasyPanel quando algo travar.
-func sendLabelPatch(client *whatsmeow.Client, what, instance string, patch appstate.PatchInfo) (err error) {
+func (m *Manager) sendLabelPatch(client *whatsmeow.Client, what, instance string, patch appstate.PatchInfo) (err error) {
 	opCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	start := time.Now()
+	diag := func(step string) {
+		m.store.Diag(context.Background(), what, fmt.Sprintf("%s inst=%s t=%s err=%v",
+			step, instance, time.Since(start).Round(time.Millisecond), err))
+	}
+	diag("start")
 	// Panic dentro do whatsmeow vira erro com stack — devolvido ao cliente
 	// HTTP (o backend guarda em last_error) em vez de derrubar a conexão.
 	defer func() {
 		if rec := recover(); rec != nil {
 			err = fmt.Errorf("panic em SendAppState: %v | %s", rec, shortStack())
 		}
+		diag("end")
 		slog.Info("label patch", "what", what, "instance", instance,
 			"took", time.Since(start).Round(time.Millisecond), "err", err)
 	}()
 	err = client.SendAppState(opCtx, patch)
+	diag("after-send")
 	return err
 }
 
@@ -529,7 +536,7 @@ func (m *Manager) SetLabel(ctx context.Context, name, labelID, labelName string,
 	if err != nil {
 		return err
 	}
-	return sendLabelPatch(client, "label.edit", name, appstate.BuildLabelEdit(labelID, labelName, int32(color), deleted))
+	return m.sendLabelPatch(client, "label.edit", name, appstate.BuildLabelEdit(labelID, labelName, int32(color), deleted))
 }
 
 // lidForPN é o pedaço do lidmap do whatsmeow que a tradução PN→LID usa —
@@ -564,8 +571,12 @@ func (m *Manager) SetChatLabel(ctx context.Context, name, chatJID, labelID strin
 	if err != nil {
 		return model.ErrBadRequest
 	}
+	m.store.Diag(ctx, "chat.label", "handler-in jid="+jid.String()+" label="+labelID)
 	jid = chatLabelPatchJID(ctx, client.Store.LIDs, jid)
-	return sendLabelPatch(client, "chat.label", name, appstate.BuildLabelChat(jid, labelID, labeled))
+	m.store.Diag(ctx, "chat.label", "after-lid jid="+jid.String())
+	err = m.sendLabelPatch(client, "chat.label", name, appstate.BuildLabelChat(jid, labelID, labeled))
+	m.store.Diag(ctx, "chat.label", fmt.Sprintf("handler-out err=%v", err))
+	return err
 }
 
 func (m *Manager) SendText(ctx context.Context, name, to, text, quotedID string, linkPreview bool) (model.SendResult, error) {
