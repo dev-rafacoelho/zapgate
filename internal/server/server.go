@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -63,8 +65,31 @@ type Deps struct {
 // genérico "to and mediaType are required" — o corpo truncado nem parseava.
 const maxBody = 96 << 20 // 96 MB (50 MB de mídia em base64, com folga)
 
+// recoverer: um panic dentro de um handler fechava a conexão sem resposta —
+// o proxy devolvia um 502 opaco (página HTML do EasyPanel) e o stack só
+// existia no log do container. Aqui o panic vira 500 JSON com a mensagem
+// (o backend guarda em wa_label_outbox.last_error, dá pra ler do banco) e
+// slog.Error com o stack (sobe pro GlitchTip via sentrySlogHandler).
+// http.ErrAbortHandler é o único panic "de protocolo" e segue o contrato.
+func recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					panic(rec)
+				}
+				slog.Error("panic no handler", "method", req.Method, "path", req.URL.Path,
+					"panic", fmt.Sprint(rec), "stack", string(debug.Stack()))
+				writeErr(w, 500, "panic", fmt.Sprintf("panic: %v", rec))
+			}
+		}()
+		next.ServeHTTP(w, req)
+	})
+}
+
 func New(d Deps) *http.Server {
 	r := chi.NewRouter()
+	r.Use(recoverer)
 
 	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
 		connected, total := 0, 0
