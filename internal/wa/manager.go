@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
@@ -71,6 +72,9 @@ type Manager struct {
 	// Cache de link previews por URL — disparo em massa com o mesmo link
 	// busca a página uma vez só (ver internal/linkpreview).
 	previews *linkpreview.Cache
+	// Debounce da auto-recuperação de app-state por instância (maybeAutoRecover).
+	recoverMu   sync.Mutex
+	lastRecover map[string]time.Time
 }
 
 // NewManager opens the whatsmeow sqlstore container on the given Postgres
@@ -93,6 +97,7 @@ func NewManager(st *store.Store, disp *webhook.Dispatcher, databaseURL string, d
 	return &Manager{
 		sessions: map[string]*session{}, store: st, disp: disp, container: container,
 		previews: linkpreview.NewCache(time.Hour),
+		lastRecover: map[string]time.Time{},
 	}, nil
 }
 
@@ -534,7 +539,36 @@ func (m *Manager) sendLabelPatch(client *whatsmeow.Client, what, instance string
 	}()
 	err = client.SendAppState(opCtx, patch)
 	diag("after-send")
+	if err != nil && strings.Contains(err.Error(), "mismatching LTHash") {
+		// Encadeamento desencontrou do celular de novo (acontece depois de
+		// algumas dezenas de patches nossos intercalados com escritas do
+		// aparelho). Auto-cura: pede a recuperação fatal ao celular — com
+		// debounce por instância — e devolve o erro; o outbox do backend
+		// re-tenta com backoff e, na próxima, o estado já está íntegro.
+		m.maybeAutoRecover(instance, client)
+	}
 	return err
+}
+
+// maybeAutoRecover dispara RecoverLabels no máximo uma vez a cada 2 minutos
+// por instância (a resposta do celular leva ~1 min; pedir em rajada só
+// gera respostas ignoradas).
+func (m *Manager) maybeAutoRecover(instance string, client *whatsmeow.Client) {
+	m.recoverMu.Lock()
+	last := m.lastRecover[instance]
+	if time.Since(last) < 2*time.Minute {
+		m.recoverMu.Unlock()
+		return
+	}
+	m.lastRecover[instance] = time.Now()
+	m.recoverMu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		m.store.Diag(ctx, "recover", "auto request inst="+instance)
+		resp, err := client.SendPeerMessage(ctx, whatsmeow.BuildAppStateRecoveryRequest(appstate.WAPatchRegular))
+		m.store.Diag(ctx, "recover", fmt.Sprintf("auto sent inst=%s id=%s err=%v", instance, resp.ID, err))
+	}()
 }
 
 func shortStack() string {
