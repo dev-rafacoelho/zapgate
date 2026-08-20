@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -477,11 +478,16 @@ func (m *Manager) connectedClient(name string) (*session, *whatsmeow.Client, err
 // Usado para números JÁ conectados, cujo reconnect faz só sync incremental e
 // portanto não reemite o catálogo de etiquetas pré-existente. É idempotente do
 // lado do backend, então pode ser chamado mais de uma vez sem efeito colateral.
-func (m *Manager) ResyncLabels(ctx context.Context, name string) error {
+func (m *Manager) ResyncLabels(ctx context.Context, name string) (err error) {
 	_, client, err := m.connectedClient(name)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = fmt.Errorf("panic em FetchAppState: %v | %s", rec, shortStack())
+		}
+	}()
 	return client.FetchAppState(ctx, appstate.WAPatchRegular, true, false)
 }
 
@@ -493,14 +499,29 @@ func (m *Manager) ResyncLabels(ctx context.Context, name string) error {
 // devolvia 502 para sempre. Com ctx próprio o trabalho termina mesmo que a
 // resposta HTTP se perca (o outbox do backend re-tenta; patch é idempotente).
 // Loga duração e erro — é o que enxergamos no EasyPanel quando algo travar.
-func sendLabelPatch(client *whatsmeow.Client, what, instance string, patch appstate.PatchInfo) error {
+func sendLabelPatch(client *whatsmeow.Client, what, instance string, patch appstate.PatchInfo) (err error) {
 	opCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	start := time.Now()
-	err := client.SendAppState(opCtx, patch)
-	slog.Info("label patch", "what", what, "instance", instance,
-		"took", time.Since(start).Round(time.Millisecond), "err", err)
+	// Panic dentro do whatsmeow vira erro com stack — devolvido ao cliente
+	// HTTP (o backend guarda em last_error) em vez de derrubar a conexão.
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = fmt.Errorf("panic em SendAppState: %v | %s", rec, shortStack())
+		}
+		slog.Info("label patch", "what", what, "instance", instance,
+			"took", time.Since(start).Round(time.Millisecond), "err", err)
+	}()
+	err = client.SendAppState(opCtx, patch)
 	return err
+}
+
+func shortStack() string {
+	st := string(debug.Stack())
+	if len(st) > 1500 {
+		st = st[:1500]
+	}
+	return st
 }
 
 func (m *Manager) SetLabel(ctx context.Context, name, labelID, labelName string, color int, deleted bool) error {

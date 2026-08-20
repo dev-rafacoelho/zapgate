@@ -96,7 +96,7 @@ func New(d Deps) *http.Server {
 		if d.Manager != nil {
 			connected, total = d.Manager.Health()
 		}
-		writeJSON(w, 200, map[string]any{"status": "ok",
+		writeJSON(w, 200, map[string]any{"status": "ok", "version": Version,
 			"instances": map[string]int{"connected": connected, "total": total}})
 	})
 
