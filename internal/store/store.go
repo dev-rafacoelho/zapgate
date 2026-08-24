@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -14,9 +15,10 @@ import (
 type Store struct{ pool *pgxpool.Pool }
 
 type InstanceRow struct {
-	Name       string
-	WebhookURL string
-	DeviceJID  string
+	Name        string
+	WebhookURL  string
+	DeviceJID   string
+	LoggedOutAt *time.Time // nil = nunca deslogou
 }
 
 func Open(ctx context.Context, databaseURL string) (*Store, error) {
@@ -47,7 +49,7 @@ func (s *Store) CreateInstance(ctx context.Context, name, webhookURL string) err
 }
 
 func (s *Store) ListInstances(ctx context.Context) ([]InstanceRow, error) {
-	rows, err := s.pool.Query(ctx, `SELECT name, webhook_url, device_jid FROM instances ORDER BY name`)
+	rows, err := s.pool.Query(ctx, `SELECT name, webhook_url, device_jid, logged_out_at FROM instances ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +57,7 @@ func (s *Store) ListInstances(ctx context.Context) ([]InstanceRow, error) {
 	var out []InstanceRow
 	for rows.Next() {
 		var r InstanceRow
-		if err := rows.Scan(&r.Name, &r.WebhookURL, &r.DeviceJID); err != nil {
+		if err := rows.Scan(&r.Name, &r.WebhookURL, &r.DeviceJID, &r.LoggedOutAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -65,8 +67,8 @@ func (s *Store) ListInstances(ctx context.Context) ([]InstanceRow, error) {
 
 func (s *Store) GetInstance(ctx context.Context, name string) (InstanceRow, error) {
 	var r InstanceRow
-	err := s.pool.QueryRow(ctx, `SELECT name, webhook_url, device_jid FROM instances WHERE name=$1`, name).
-		Scan(&r.Name, &r.WebhookURL, &r.DeviceJID)
+	err := s.pool.QueryRow(ctx, `SELECT name, webhook_url, device_jid, logged_out_at FROM instances WHERE name=$1`, name).
+		Scan(&r.Name, &r.WebhookURL, &r.DeviceJID, &r.LoggedOutAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, model.ErrNotFound
 	}
@@ -83,6 +85,15 @@ func (s *Store) SetWebhook(ctx context.Context, name, url string) error {
 
 func (s *Store) SetDeviceJID(ctx context.Context, name, jid string) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE instances SET device_jid=$2 WHERE name=$1`, name, jid)
+	if err == nil && tag.RowsAffected() == 0 {
+		return model.ErrNotFound
+	}
+	return err
+}
+
+// SetLoggedOutAt grava o instante do logout (ver logged_out_at no schema).
+func (s *Store) SetLoggedOutAt(ctx context.Context, name string, at time.Time) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE instances SET logged_out_at=$2 WHERE name=$1`, name, at)
 	if err == nil && tag.RowsAffected() == 0 {
 		return model.ErrNotFound
 	}

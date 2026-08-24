@@ -66,6 +66,10 @@ type MessageData struct {
 	Location   *LocationInfo `json:"location,omitempty"`
 	Referral   *ReferralInfo `json:"referral,omitempty"`
 	Timestamp  int64         `json:"timestamp"`
+	// FromHistory marks a message recovered from the phone's history sync
+	// after re-pairing (sent/received while the device was logged out), as
+	// opposed to a real-time event. Same shape and ordering guarantees.
+	FromHistory bool `json:"fromHistory,omitempty"`
 }
 
 // ReferralInfo carries the click-to-WhatsApp ad context attached to the first

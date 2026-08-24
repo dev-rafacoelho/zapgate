@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS media_keys (
 	PRIMARY KEY (instance, message_id)
 );
 CREATE INDEX IF NOT EXISTS idx_media_keys_created ON media_keys (created_at);
+-- Instante em que o aparelho foi deslogado (pelo celular ou pela API). No
+-- pareamento seguinte, o history sync reemite as mensagens a partir daqui
+-- (ver wa/history.go). NULL = nunca deslogou / instancia nova.
+ALTER TABLE instances ADD COLUMN IF NOT EXISTS logged_out_at TIMESTAMPTZ;
 `
 
 func migrate(ctx context.Context, pool *pgxpool.Pool) error {

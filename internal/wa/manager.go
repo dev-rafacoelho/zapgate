@@ -42,6 +42,10 @@ type session struct {
 	phone       string
 	connectedAt *time.Time
 	cancelQR    context.CancelFunc
+	// loggedOutAt: instante do ultimo logout (celular ou API). Enquanto
+	// houver um valor, o history sync do proximo pareamento reemite as
+	// mensagens desse periodo (ver history.go). nil = nunca deslogou.
+	loggedOutAt *time.Time
 }
 
 func (s *session) snapshot() model.Instance {
@@ -234,20 +238,13 @@ func (m *Manager) handleEvent(s *session, raw any) {
 			Data: model.ConnectionData{Status: model.StatusConnecting, Reason: "transport disconnected"}})
 	case *events.LoggedOut:
 		s.setStatus(model.StatusDisconnected)
-		if err := m.store.SetDeviceJID(context.Background(), s.name, ""); err != nil {
-			slog.Error("clear device jid", "instance", s.name, "err", err)
-		}
+		m.markLoggedOut(context.Background(), s)
 		m.emit(s, model.Event{Event: "connection.update", Instance: s.name, Timestamp: time.Now().Unix(),
 			Data: model.ConnectionData{Status: model.StatusDisconnected, Reason: "logged out from phone"}})
 	case *events.Message:
-		fillLIDAlts(s, &evt.Info.MessageSource)
-		e, mk := MapMessage(s.name, evt)
-		if mk != nil {
-			if err := m.store.SaveMediaKeys(context.Background(), *mk); err != nil {
-				slog.Error("save media keys", "instance", s.name, "err", err)
-			}
-		}
-		m.emit(s, e)
+		m.handleMessage(s, evt, false)
+	case *events.HistorySync:
+		m.handleHistorySync(s, evt)
 	case *events.Receipt:
 		fillLIDAlts(s, &evt.MessageSource)
 		for _, e := range MapReceipt(s.name, evt) {
@@ -322,7 +319,7 @@ func (m *Manager) BootReconnect(ctx context.Context) {
 		return
 	}
 	for _, r := range rows {
-		s := &session{name: r.Name, webhookURL: r.WebhookURL, status: model.StatusConnecting}
+		s := &session{name: r.Name, webhookURL: r.WebhookURL, status: model.StatusConnecting, loggedOutAt: r.LoggedOutAt}
 		m.mu.Lock()
 		m.sessions[r.Name] = s
 		m.mu.Unlock()
@@ -381,11 +378,65 @@ func (m *Manager) Logout(ctx context.Context, name string) error {
 		}
 		client.Disconnect()
 	}
-	if err := m.store.SetDeviceJID(ctx, name, ""); err != nil {
-		slog.Error("clear device jid", "instance", name, "err", err)
-	}
+	m.markLoggedOut(ctx, s)
 	s.setStatus(model.StatusDisconnected)
 	return nil
+}
+
+// markLoggedOut limpa o device JID (proxima conexao pede QR) e registra o
+// instante do logout — em memoria e no banco — para o history sync do
+// pareamento seguinte recuperar o que aconteceu enquanto esteve deslogado.
+func (m *Manager) markLoggedOut(ctx context.Context, s *session) {
+	now := time.Now()
+	s.mu.Lock()
+	s.loggedOutAt = &now
+	s.mu.Unlock()
+	if err := m.store.SetDeviceJID(ctx, s.name, ""); err != nil {
+		slog.Error("clear device jid", "instance", s.name, "err", err)
+	}
+	if err := m.store.SetLoggedOutAt(ctx, s.name, now); err != nil {
+		slog.Error("set logged_out_at", "instance", s.name, "err", err)
+	}
+}
+
+// handleMessage e o caminho unico de toda mensagem (tempo real ou recuperada
+// do history sync): resolve LID, mapeia, guarda chaves de midia e emite.
+func (m *Manager) handleMessage(s *session, evt *events.Message, fromHistory bool) {
+	fillLIDAlts(s, &evt.Info.MessageSource)
+	e, mk := MapMessage(s.name, evt)
+	if mk != nil {
+		if err := m.store.SaveMediaKeys(context.Background(), *mk); err != nil {
+			slog.Error("save media keys", "instance", s.name, "err", err)
+		}
+	}
+	if fromHistory {
+		if d, ok := e.Data.(model.MessageData); ok {
+			d.FromHistory = true
+			e.Data = d
+		}
+	}
+	m.emit(s, e)
+}
+
+// handleHistorySync reemite, pela fila normal da instancia (ordem
+// preservada), as mensagens que o celular mandou no history sync e que
+// pertencem ao periodo em que o aparelho esteve deslogado. Instancia que
+// nunca deslogou (pareamento inicial) ignora o historico inteiro: seria
+// despejar semanas de conversa velha num workspace novo.
+func (m *Manager) handleHistorySync(s *session, evt *events.HistorySync) {
+	s.mu.RLock()
+	client, since := s.client, s.loggedOutAt
+	s.mu.RUnlock()
+	if since == nil || client == nil || evt == nil || evt.Data == nil {
+		return
+	}
+	msgs, skipped := historyMessagesSince(evt.Data, *since, client.ParseWebMessage)
+	slog.Info("history sync: recovering logged-out period",
+		"instance", s.name, "type", evt.Data.GetSyncType().String(),
+		"since", since.Format(time.RFC3339), "messages", len(msgs), "skipped", skipped)
+	for _, msg := range msgs {
+		m.handleMessage(s, msg, true)
+	}
 }
 
 func (m *Manager) Delete(ctx context.Context, name string) error {
