@@ -339,8 +339,12 @@ func MapChatArchive(instance string, chatJID string, evt *events.Archive) model.
 	if a := evt.Action; a != nil {
 		archived = a.GetArchived()
 	}
+	lid := ""
+	if evt.JID.Server == types.HiddenUserServer {
+		lid = evt.JID.String()
+	}
 	return model.Event{Event: "chat.archive", Instance: instance, Timestamp: evt.Timestamp.Unix(),
-		Data: model.ChatArchiveData{ChatJID: chatJID, Archived: archived, FromFullSync: evt.FromFullSync}}
+		Data: model.ChatArchiveData{ChatJID: chatJID, Archived: archived, FromFullSync: evt.FromFullSync, ChatLID: lid}}
 }
 
 func MapChatLabel(instance string, chatJID string, evt *events.LabelAssociationChat) model.Event {

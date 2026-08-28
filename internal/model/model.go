@@ -226,6 +226,10 @@ type ChatArchiveData struct {
 	ChatJID      string `json:"chatJid"`
 	Archived     bool   `json:"archived"`
 	FromFullSync bool   `json:"fromFullSync,omitempty"`
+	// ChatLID é o JID @lid original quando o chat veio indexado por LID no
+	// app state (diagnóstico: se ChatJID ainda estiver @lid, o mapa LID→PN
+	// não tinha o par).
+	ChatLID string `json:"chatLid,omitempty"`
 }
 
 // Group describes a WhatsApp group chat: its identity, metadata, and current

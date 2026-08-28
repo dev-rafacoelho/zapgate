@@ -100,7 +100,7 @@ func NewManager(st *store.Store, disp *webhook.Dispatcher, databaseURL string, d
 	}
 	return &Manager{
 		sessions: map[string]*session{}, store: st, disp: disp, container: container,
-		previews: linkpreview.NewCache(time.Hour),
+		previews:    linkpreview.NewCache(time.Hour),
 		lastRecover: map[string]time.Time{},
 	}, nil
 }
@@ -560,7 +560,59 @@ func (m *Manager) ResyncLabels(ctx context.Context, name string) (err error) {
 	// pode ser abortado no meio (ver sendLabelPatch).
 	opCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	warmLIDMappings(opCtx, client)
 	return client.FetchAppState(opCtx, appstate.WAPatchRegular, true, false)
+}
+
+// warmLIDMappings pede ao servidor (usync) o LID de todo contato que ainda
+// não tem o par LID↔telefone no store. O whatsmeow só aprende esse par ao
+// ver mensagens que o tragam; chats mais novos chegam no app state
+// (arquivar, etiquetas) indexados por LID e, sem o mapa, o webhook iria
+// com @lid e o backend não casaria o contato. Best-effort, em lotes.
+func warmLIDMappings(ctx context.Context, client *whatsmeow.Client) {
+	if client == nil || client.Store == nil || client.Store.Contacts == nil || client.Store.LIDs == nil {
+		return
+	}
+	contacts, err := client.Store.Contacts.GetAllContacts(ctx)
+	if err != nil {
+		slog.Warn("warmLIDMappings: GetAllContacts", "err", err)
+		return
+	}
+	pns := make([]types.JID, 0, len(contacts))
+	for jid := range contacts {
+		if jid.Server == types.DefaultUserServer {
+			pns = append(pns, jid)
+		}
+	}
+	known, _ := client.Store.LIDs.GetManyLIDsForPNs(ctx, pns)
+	missing := make([]types.JID, 0)
+	for _, pn := range pns {
+		if lid, ok := known[pn]; !ok || lid.IsEmpty() {
+			missing = append(missing, pn)
+		}
+	}
+	const batch, limit = 50, 3000
+	if len(missing) > limit {
+		missing = missing[:limit]
+	}
+	resolved := 0
+	for i := 0; i < len(missing); i += batch {
+		end := i + batch
+		if end > len(missing) {
+			end = len(missing)
+		}
+		info, err := client.GetUserInfo(ctx, missing[i:end])
+		if err != nil {
+			slog.Warn("warmLIDMappings: usync", "err", err, "batch", i/batch)
+			continue
+		}
+		for _, u := range info {
+			if !u.LID.IsEmpty() {
+				resolved++
+			}
+		}
+	}
+	slog.Info("warmLIDMappings", "contatos", len(pns), "sem_mapa", len(missing), "resolvidos", resolved)
 }
 
 // ResyncArchive reemite o estado de arquivamento (e pin/mute) de todos os
@@ -581,6 +633,7 @@ func (m *Manager) ResyncArchive(ctx context.Context, name string) (err error) {
 	}()
 	opCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
+	warmLIDMappings(opCtx, client)
 	return client.FetchAppState(opCtx, appstate.WAPatchRegularLow, true, false)
 }
 
