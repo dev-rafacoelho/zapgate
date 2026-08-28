@@ -230,6 +230,11 @@ type ChatArchiveData struct {
 	// app state (diagnóstico: se ChatJID ainda estiver @lid, o mapa LID→PN
 	// não tinha o par).
 	ChatLID string `json:"chatLid,omitempty"`
+	// LastMessageTS (unix s) é o MessageRange do arquivamento: o WhatsApp
+	// arquiva "até esta mensagem". Com "desarquivar ao receber mensagem"
+	// ligado, mensagem do contato posterior a isto = chat exibido fora das
+	// arquivadas, embora o app state continue dizendo archived=true.
+	LastMessageTS int64 `json:"lastMessageTs,omitempty"`
 }
 
 // ArchiveSettingData é o payload do evento "chat.archive_setting": a opção

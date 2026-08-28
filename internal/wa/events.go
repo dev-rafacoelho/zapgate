@@ -336,15 +336,19 @@ func MapLabelEdit(instance string, evt *events.LabelEdit) model.Event {
 // "chat.archive". chatJID chega já resolvido de LID (ver MapChatLabel).
 func MapChatArchive(instance string, chatJID string, evt *events.Archive) model.Event {
 	archived := false
+	var lastTS int64
 	if a := evt.Action; a != nil {
 		archived = a.GetArchived()
+		if r := a.GetMessageRange(); r != nil {
+			lastTS = r.GetLastMessageTimestamp()
+		}
 	}
 	lid := ""
 	if evt.JID.Server == types.HiddenUserServer {
 		lid = evt.JID.String()
 	}
 	return model.Event{Event: "chat.archive", Instance: instance, Timestamp: evt.Timestamp.Unix(),
-		Data: model.ChatArchiveData{ChatJID: chatJID, Archived: archived, FromFullSync: evt.FromFullSync, ChatLID: lid}}
+		Data: model.ChatArchiveData{ChatJID: chatJID, Archived: archived, FromFullSync: evt.FromFullSync, ChatLID: lid, LastMessageTS: lastTS}}
 }
 
 // MapArchiveSetting converte a configuração "desarquivar ao receber
