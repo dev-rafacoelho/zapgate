@@ -258,6 +258,8 @@ func (m *Manager) handleEvent(s *session, raw any) {
 		m.emit(s, MapChatLabel(s.name, labelChatJID(s, evt.JID), evt))
 	case *events.Archive:
 		m.emit(s, MapChatArchive(s.name, labelChatJID(s, evt.JID), evt))
+	case *events.UnarchiveChatsSetting:
+		m.emit(s, MapArchiveSetting(s.name, evt))
 	case *events.AppStateSyncComplete:
 		m.store.Diag(context.Background(), "appstate", fmt.Sprintf(
 			"sync complete inst=%s name=%s version=%d recovery=%v", s.name, evt.Name, evt.Version, evt.Recovery))

@@ -232,6 +232,16 @@ type ChatArchiveData struct {
 	ChatLID string `json:"chatLid,omitempty"`
 }
 
+// ArchiveSettingData é o payload do evento "chat.archive_setting": a opção
+// "desarquivar quando receber mensagem" do WhatsApp do dono (app state
+// setting_unarchiveChats). O aparelho aplica essa regra localmente e NÃO
+// emite Archive(false) ao desarquivar por mensagem nova — quem quer
+// acompanhar precisa da configuração e aplicar a mesma regra.
+type ArchiveSettingData struct {
+	UnarchiveOnMessage bool `json:"unarchiveOnMessage"`
+	FromFullSync       bool `json:"fromFullSync,omitempty"`
+}
+
 // Group describes a WhatsApp group chat: its identity, metadata, and current
 // member list. Participants is always a non-nil array, even when empty.
 type Group struct {

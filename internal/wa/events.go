@@ -347,6 +347,17 @@ func MapChatArchive(instance string, chatJID string, evt *events.Archive) model.
 		Data: model.ChatArchiveData{ChatJID: chatJID, Archived: archived, FromFullSync: evt.FromFullSync, ChatLID: lid}}
 }
 
+// MapArchiveSetting converte a configuração "desarquivar ao receber
+// mensagem" num evento "chat.archive_setting".
+func MapArchiveSetting(instance string, evt *events.UnarchiveChatsSetting) model.Event {
+	on := true // padrão do WhatsApp
+	if a := evt.Action; a != nil {
+		on = a.GetUnarchiveChats()
+	}
+	return model.Event{Event: "chat.archive_setting", Instance: instance, Timestamp: evt.Timestamp.Unix(),
+		Data: model.ArchiveSettingData{UnarchiveOnMessage: on, FromFullSync: evt.FromFullSync}}
+}
+
 func MapChatLabel(instance string, chatJID string, evt *events.LabelAssociationChat) model.Event {
 	labeled := false
 	if a := evt.Action; a != nil {
