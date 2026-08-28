@@ -50,23 +50,46 @@ func New(apiKey string, opts ...Option) *Dispatcher {
 	return d
 }
 
+// Tamanho da fila por instância e quanto tempo Enqueue espera por vaga
+// antes de descartar. O full sync do app state (etiquetas, arquivadas,
+// pin/mute) despeja centenas de eventos em menos de um segundo, e a
+// entrega é sequencial: com 1024 e descarte imediato, a maior parte das
+// "chat.archive" do resync se perdia ("webhook queue full").
+const (
+	queueSize   = 16384
+	enqueueWait = 2 * time.Minute
+)
+
 func (d *Dispatcher) Enqueue(instance, url string, evt model.Event) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.closed {
-		return
-	}
-	q, ok := d.queues[instance]
-	if !ok {
-		q = make(chan job, 1024)
-		d.queues[instance] = q
-		d.wg.Add(1)
-		go d.worker(instance, q)
-	}
-	select {
-	case q <- job{url: url, evt: evt}:
-	default:
-		slog.Error("webhook queue full, dropping event", "instance", instance, "event", evt.Event)
+	j := job{url: url, evt: evt}
+	deadline := time.Now().Add(enqueueWait)
+	for {
+		d.mu.Lock()
+		if d.closed {
+			d.mu.Unlock()
+			return
+		}
+		q, ok := d.queues[instance]
+		if !ok {
+			q = make(chan job, queueSize)
+			d.queues[instance] = q
+			d.wg.Add(1)
+			go d.worker(instance, q)
+		}
+		// O envio é sempre não-bloqueante SOB o lock (Shutdown fecha os canais
+		// com o lock em mãos — um sender bloqueado fora dele entraria em pânico).
+		select {
+		case q <- j:
+			d.mu.Unlock()
+			return
+		default:
+		}
+		d.mu.Unlock()
+		if time.Now().After(deadline) {
+			slog.Error("webhook queue full, dropping event", "instance", instance, "event", evt.Event)
+			return
+		}
+		d.sleep(20 * time.Millisecond)
 	}
 }
 
