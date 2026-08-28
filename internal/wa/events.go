@@ -332,6 +332,17 @@ func MapLabelEdit(instance string, evt *events.LabelEdit) model.Event {
 // MapChatLabel converte a (des)etiquetagem de um chat num evento "chat.label".
 // chatJID chega JÁ resolvido de LID para telefone pelo caller (handleEvent) —
 // mesma razão do fillLIDAlts: @lid no webhook não casa contato no backend.
+// MapChatArchive converte o (des)arquivamento de um chat num evento
+// "chat.archive". chatJID chega já resolvido de LID (ver MapChatLabel).
+func MapChatArchive(instance string, chatJID string, evt *events.Archive) model.Event {
+	archived := false
+	if a := evt.Action; a != nil {
+		archived = a.GetArchived()
+	}
+	return model.Event{Event: "chat.archive", Instance: instance, Timestamp: evt.Timestamp.Unix(),
+		Data: model.ChatArchiveData{ChatJID: chatJID, Archived: archived, FromFullSync: evt.FromFullSync}}
+}
+
 func MapChatLabel(instance string, chatJID string, evt *events.LabelAssociationChat) model.Event {
 	labeled := false
 	if a := evt.Action; a != nil {

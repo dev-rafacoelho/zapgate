@@ -36,6 +36,8 @@ type Manager interface {
 	RecoverLabels(ctx context.Context, name string) error
 	SetLabel(ctx context.Context, name, labelID, labelName string, color int, deleted bool) error
 	SetChatLabel(ctx context.Context, name, chatJID, labelID string, labeled bool) error
+	SetChatArchive(ctx context.Context, name, chatJID string, archived bool) error
+	ResyncArchive(ctx context.Context, name string) error
 	SendText(ctx context.Context, name, to, text, quotedID string, linkPreview bool) (model.SendResult, error)
 	SendMedia(ctx context.Context, name, to, mediaType, mimeType, caption, fileName string, data []byte) (model.SendResult, error)
 	SendAudio(ctx context.Context, name, to string, data []byte) (model.SendResult, error)
@@ -259,6 +261,36 @@ func New(d Deps) *http.Server {
 				return
 			}
 			if err := d.Manager.SetChatLabel(req.Context(), chi.URLParam(req, "name"), body.ChatJID, body.LabelID, body.Labeled); err != nil {
+				if errors.Is(err, model.ErrBadRequest) {
+					writeErr(w, 422, "invalid_body", "invalid chatJid")
+					return
+				}
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "ok"})
+		})
+
+		// Reemite o arquivamento de todos os chats (coleção regular_low) como
+		// eventos "chat.archive" — o backend chama ao conectar.
+		r.Post("/instances/{name}/chats/archive/resync", func(w http.ResponseWriter, req *http.Request) {
+			if err := d.Manager.ResyncArchive(req.Context(), chi.URLParam(req, "name")); err != nil {
+				mapErr(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]string{"status": "resyncing"})
+		})
+
+		r.Post("/instances/{name}/chats/archive", func(w http.ResponseWriter, req *http.Request) {
+			var body struct {
+				ChatJID  string `json:"chatJid"`
+				Archived bool   `json:"archived"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.ChatJID == "" {
+				writeErr(w, 422, "invalid_body", "chatJid is required")
+				return
+			}
+			if err := d.Manager.SetChatArchive(req.Context(), chi.URLParam(req, "name"), body.ChatJID, body.Archived); err != nil {
 				if errors.Is(err, model.ErrBadRequest) {
 					writeErr(w, 422, "invalid_body", "invalid chatJid")
 					return

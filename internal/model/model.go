@@ -219,6 +219,15 @@ type ChatLabelData struct {
 	FromFullSync bool   `json:"fromFullSync,omitempty"`
 }
 
+// ChatArchiveData é o payload do evento "chat.archive": o dono arquivou ou
+// desarquivou o chat no WhatsApp (app state). FromFullSync marca o sync
+// inicial, que reemite o estado de TODOS os chats.
+type ChatArchiveData struct {
+	ChatJID      string `json:"chatJid"`
+	Archived     bool   `json:"archived"`
+	FromFullSync bool   `json:"fromFullSync,omitempty"`
+}
+
 // Group describes a WhatsApp group chat: its identity, metadata, and current
 // member list. Participants is always a non-nil array, even when empty.
 type Group struct {

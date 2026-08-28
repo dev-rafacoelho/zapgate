@@ -163,6 +163,10 @@ func (f *fakeManager) SetChatLabel(_ context.Context, name, chatJID, labelID str
 	}
 	return nil
 }
+func (f *fakeManager) SetChatArchive(ctx context.Context, name, chatJID string, archived bool) error {
+	return nil
+}
+func (f *fakeManager) ResyncArchive(_ context.Context, name string) error { return nil }
 func (f *fakeManager) GroupInfo(_ context.Context, name, jid string) (model.Group, error) {
 	if jid == "ghost@g.us" {
 		return model.Group{}, model.ErrNotFound

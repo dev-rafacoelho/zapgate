@@ -256,6 +256,8 @@ func (m *Manager) handleEvent(s *session, raw any) {
 		m.emit(s, MapLabelEdit(s.name, evt))
 	case *events.LabelAssociationChat:
 		m.emit(s, MapChatLabel(s.name, labelChatJID(s, evt.JID), evt))
+	case *events.Archive:
+		m.emit(s, MapChatArchive(s.name, labelChatJID(s, evt.JID), evt))
 	case *events.AppStateSyncComplete:
 		m.store.Diag(context.Background(), "appstate", fmt.Sprintf(
 			"sync complete inst=%s name=%s version=%d recovery=%v", s.name, evt.Name, evt.Version, evt.Recovery))
@@ -561,6 +563,27 @@ func (m *Manager) ResyncLabels(ctx context.Context, name string) (err error) {
 	return client.FetchAppState(opCtx, appstate.WAPatchRegular, true, false)
 }
 
+// ResyncArchive reemite o estado de arquivamento (e pin/mute) de todos os
+// chats: a coleção `regular_low` é onde o WhatsApp guarda o arquivar — o
+// resync de etiquetas (`regular`) não a cobre. Com
+// EmitAppStateEventsOnFullSync ligado, cada chat vira um evento
+// "chat.archive" com FromFullSync. Coleção pequena; seguro chamar a cada
+// conexão.
+func (m *Manager) ResyncArchive(ctx context.Context, name string) (err error) {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = fmt.Errorf("panic em FetchAppState(regular_low): %v | %s", rec, shortStack())
+		}
+	}()
+	opCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	return client.FetchAppState(opCtx, appstate.WAPatchRegularLow, true, false)
+}
+
 // sendLabelPatch roda um SendAppState de etiqueta em contexto PRÓPRIO,
 // desacoplado do request HTTP: a atualização de app-state pode precisar de
 // recuperação longa (aplicar patches em conflito baixados do servidor), e o
@@ -697,6 +720,25 @@ func (m *Manager) SetChatLabel(ctx context.Context, name, chatJID, labelID strin
 	m.store.Diag(ctx, "chat.label", "after-lid jid="+jid.String())
 	err = m.sendLabelPatch(client, "chat.label", name, appstate.BuildLabelChat(jid, labelID, labeled))
 	m.store.Diag(ctx, "chat.label", fmt.Sprintf("handler-out err=%v", err))
+	return err
+}
+
+// SetChatArchive arquiva/desarquiva o chat no WhatsApp do dono (app state),
+// mesma mecânica do SetChatLabel. Sem a última mensagem em mãos, o
+// whatsmeow usa "agora" como MessageRange — suficiente para o celular
+// mover o chat de lista.
+func (m *Manager) SetChatArchive(ctx context.Context, name, chatJID string, archived bool) error {
+	_, client, err := m.connectedClient(name)
+	if err != nil {
+		return err
+	}
+	jid, err := types.ParseJID(chatJID)
+	if err != nil {
+		return model.ErrBadRequest
+	}
+	jid = chatLabelPatchJID(ctx, client.Store.LIDs, jid)
+	err = m.sendLabelPatch(client, "chat.archive", name, appstate.BuildArchive(jid, archived, time.Time{}, nil))
+	m.store.Diag(ctx, "chat.archive", fmt.Sprintf("jid=%s archived=%v err=%v", jid.String(), archived, err))
 	return err
 }
 
