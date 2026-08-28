@@ -591,20 +591,30 @@ func warmLIDMappings(ctx context.Context, client *whatsmeow.Client) {
 			missing = append(missing, pn)
 		}
 	}
-	const batch, limit = 50, 3000
-	if len(missing) > limit {
-		missing = missing[:limit]
-	}
-	resolved := 0
-	for i := 0; i < len(missing); i += batch {
+	// Conservador de propósito: o usync tem limite de taxa no WhatsApp
+	// (429 rate-overlimit a partir do ~5º lote em sequência) e isto roda a
+	// cada reconexão. Poucos lotes, espaçados, e para no primeiro erro —
+	// o resto do mapa vai sendo aprendido pelas mensagens do dia a dia.
+	const batch, maxBatches = 50, 3
+	const gap = 2 * time.Second
+	resolved, sent := 0, 0
+	for i := 0; i < len(missing) && sent < maxBatches; i += batch {
 		end := i + batch
 		if end > len(missing) {
 			end = len(missing)
 		}
+		if sent > 0 {
+			select {
+			case <-time.After(gap):
+			case <-ctx.Done():
+				return
+			}
+		}
 		info, err := client.GetUserInfo(ctx, missing[i:end])
+		sent++
 		if err != nil {
-			slog.Warn("warmLIDMappings: usync", "err", err, "batch", i/batch)
-			continue
+			slog.Warn("warmLIDMappings: usync — parando", "err", err, "batch", i/batch)
+			break
 		}
 		for _, u := range info {
 			if !u.LID.IsEmpty() {
@@ -612,7 +622,7 @@ func warmLIDMappings(ctx context.Context, client *whatsmeow.Client) {
 			}
 		}
 	}
-	slog.Info("warmLIDMappings", "contatos", len(pns), "sem_mapa", len(missing), "resolvidos", resolved)
+	slog.Info("warmLIDMappings", "contatos", len(pns), "sem_mapa", len(missing), "lotes", sent, "resolvidos", resolved)
 }
 
 // ResyncArchive reemite o estado de arquivamento (e pin/mute) de todos os
