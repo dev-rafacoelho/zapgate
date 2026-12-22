@@ -375,7 +375,7 @@ func (m *Manager) Logout(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	m.endCall(name, "logout")
+	m.endCalls(name, "logout")
 	s.mu.RLock()
 	client, cancel := s.client, s.cancelQR
 	s.mu.RUnlock()
@@ -510,7 +510,7 @@ func (m *Manager) Connect(ctx context.Context, name string) error {
 	// Tear down any stale client left over from a previous connect attempt
 	// (mirrors Logout) so we don't leak the old whatsmeow client or race its
 	// event handler against the new session.
-	m.endCall(name, "reconnect")
+	m.endCalls(name, "reconnect")
 	s.mu.RLock()
 	oldClient, oldCancel := s.client, s.cancelQR
 	s.mu.RUnlock()
@@ -1263,7 +1263,7 @@ func (m *Manager) Shutdown() {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for _, s := range m.sessions {
-		m.endCall(s.name, "shutdown")
+		m.endCalls(s.name, "shutdown")
 		s.mu.RLock()
 		client, cancel := s.client, s.cancelQR
 		s.mu.RUnlock()

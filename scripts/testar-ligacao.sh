@@ -29,7 +29,7 @@ go build -o "$dir/bin/zapgate" ./cmd/zapgate
 go build -o "$dir/bin/calltest" ./cmd/calltest
 
 export DATABASE_URL="postgres://zapgate@127.0.0.1:$pg_port/postgres?sslmode=disable"
-export API_KEY="teste-local" PORT=8080 CALLS_ENABLED=true
+export API_KEY="teste-local" PORT=8080 CALLS_ENABLED=true CALLS_MAX_PER_INSTANCE=2
 export CALL_RECORDINGS_DIR="$dir/gravacoes"
 
 "$dir/bin/zapgate" &

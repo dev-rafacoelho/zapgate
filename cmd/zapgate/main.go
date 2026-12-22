@@ -60,6 +60,8 @@ func main() {
 		err := mgr.EnableCalls(wa.CallOptions{
 			Dir:       cfg.CallsDir,
 			KeepAudio: cfg.CallKeepAudio,
+
+			MaxPerInstance: cfg.CallsMax,
 			Transcriber: call.NewTranscriber(cfg.TranscriptionURL, cfg.TranscriptionAPIKey,
 				cfg.TranscriptionModel, cfg.TranscriptionLanguage),
 		})

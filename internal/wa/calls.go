@@ -11,6 +11,7 @@ import (
 
 	"github.com/purpshell/meowcaller"
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types"
 
 	"github.com/zapprobr/zapgate/internal/call"
 	"github.com/zapprobr/zapgate/internal/model"
@@ -24,13 +25,15 @@ type CallOptions struct {
 	Dir         string            // onde o áudio é gravado
 	KeepAudio   bool              // manter o áudio depois de transcrever
 	Transcriber *call.Transcriber // nil = sem transcrição
+	// Ligações simultâneas por instância; 0 ou menos = 1.
+	MaxPerInstance int
 }
 
 type callState struct {
 	opts CallOptions
 	mu   sync.Mutex
-	// Uma ligação ativa por instância.
-	active map[string]*liveCall
+	// Ligações em andamento, por instância.
+	active map[string]map[*liveCall]struct{}
 }
 
 type liveCall struct {
@@ -57,7 +60,7 @@ func (m *Manager) EnableCalls(opts CallOptions) error {
 	if err := os.MkdirAll(opts.Dir, 0o700); err != nil {
 		return err
 	}
-	m.calls = &callState{opts: opts, active: map[string]*liveCall{}}
+	m.calls = &callState{opts: opts, active: map[string]map[*liveCall]struct{}{}}
 	return nil
 }
 
@@ -77,38 +80,54 @@ func (m *Manager) attachCalls(s *session, client *whatsmeow.Client) {
 	s.mu.Unlock()
 }
 
-// reserve cria o registro da ligação se a instância estiver livre.
+// reserve cria o registro da ligação se a instância estiver abaixo do limite.
 func (m *Manager) reserve(s *session, peer, direction, state string) (*liveCall, error) {
 	m.calls.mu.Lock()
 	defer m.calls.mu.Unlock()
-	if m.calls.active[s.name] != nil {
+	if len(m.calls.active[s.name]) >= max(m.calls.opts.MaxPerInstance, 1) {
 		return nil, model.ErrCallBusy
 	}
 	l := &liveCall{s: s, bridge: call.NewBridge(), info: model.CallInfo{
 		Instance: s.name, Peer: peer, Direction: direction, State: state,
 		StartedAt: time.Now(), TranscriptStatus: model.TranscriptNone,
 	}}
-	m.calls.active[s.name] = l
+	if m.calls.active[s.name] == nil {
+		m.calls.active[s.name] = map[*liveCall]struct{}{}
+	}
+	m.calls.active[s.name][l] = struct{}{}
 	return l, nil
 }
 
 func (m *Manager) release(l *liveCall) {
 	m.calls.mu.Lock()
 	defer m.calls.mu.Unlock()
-	if m.calls.active[l.s.name] == l {
-		delete(m.calls.active, l.s.name)
+	delete(m.calls.active[l.s.name], l)
+}
+
+// activeCalls devolve uma cópia das ligações em andamento da instância.
+func (m *Manager) activeCalls(name string) []*liveCall {
+	m.calls.mu.Lock()
+	defer m.calls.mu.Unlock()
+	out := make([]*liveCall, 0, len(m.calls.active[name]))
+	for l := range m.calls.active[name] {
+		out = append(out, l)
 	}
+	return out
 }
 
 func (m *Manager) StartCall(ctx context.Context, name, to string) (model.CallInfo, error) {
 	if m.calls == nil {
 		return model.CallInfo{}, model.ErrCallsDisabled
 	}
-	s, _, err := m.connectedClient(name)
+	s, client, err := m.connectedClient(name)
 	if err != nil {
 		return model.CallInfo{}, err
 	}
 	jid, err := ToJID(to)
+	if err != nil {
+		return model.CallInfo{}, err
+	}
+	target, err := callTarget(ctx, client, jid)
 	if err != nil {
 		return model.CallInfo{}, err
 	}
@@ -123,13 +142,31 @@ func (m *Manager) StartCall(ctx context.Context, name, to string) (model.CallInf
 		return model.CallInfo{}, err
 	}
 	// A ligação continua depois que a requisição HTTP termina.
-	c, err := mc.Call(context.Background(), jid.String())
+	c, err := mc.Call(context.Background(), target.String())
 	if err != nil {
 		m.release(l)
 		return model.CallInfo{}, fmt.Errorf("start call: %w", err)
 	}
 	m.track(l, c)
 	return l.snapshot(), nil
+}
+
+// callTarget troca um número de telefone pelo JID que o WhatsApp reconhece
+// (normalmente um @lid). A busca do meowcaller a partir do telefone falha
+// quando o número foi digitado numa forma diferente da cadastrada, como o
+// 9º dígito de celulares brasileiros.
+func callTarget(ctx context.Context, client *whatsmeow.Client, jid types.JID) (types.JID, error) {
+	if jid.Server != types.DefaultUserServer {
+		return jid, nil
+	}
+	res, err := client.IsOnWhatsApp(ctx, []string{toE164(jid.User)})
+	if err != nil {
+		return types.JID{}, fmt.Errorf("check number: %w", err)
+	}
+	if len(res) == 0 || !res[0].IsIn {
+		return types.JID{}, fmt.Errorf("%w: %s is not on WhatsApp", model.ErrBadRequest, jid.User)
+	}
+	return res[0].JID, nil
 }
 
 func (m *Manager) onIncomingCall(s *session, c *meowcaller.Call) {
@@ -279,13 +316,12 @@ func (m *Manager) live(name, id string) (*liveCall, error) {
 	if m.calls == nil {
 		return nil, model.ErrCallsDisabled
 	}
-	m.calls.mu.Lock()
-	l := m.calls.active[name]
-	m.calls.mu.Unlock()
-	if l == nil || l.snapshot().ID != id {
-		return nil, model.ErrNotFound
+	for _, l := range m.activeCalls(name) {
+		if id != "" && l.snapshot().ID == id {
+			return l, nil
+		}
 	}
-	return l, nil
+	return nil, model.ErrNotFound
 }
 
 func (m *Manager) GetCall(ctx context.Context, name, id string) (model.CallInfo, error) {
@@ -341,22 +377,18 @@ func (m *Manager) CallAudio(_ context.Context, name, id string) (model.CallAudio
 	return l.bridge, nil
 }
 
-// endCall derruba a ligação ativa da instância (logout, reconexão, shutdown).
-func (m *Manager) endCall(name, reason string) {
+// endCalls derruba as ligações da instância (logout, reconexão, shutdown).
+func (m *Manager) endCalls(name, reason string) {
 	if m.calls == nil {
 		return
 	}
-	m.calls.mu.Lock()
-	l := m.calls.active[name]
-	m.calls.mu.Unlock()
-	if l == nil {
-		return
+	for _, l := range m.activeCalls(name) {
+		l.mu.Lock()
+		c := l.c
+		l.mu.Unlock()
+		if c != nil {
+			_ = c.Hangup()
+		}
+		m.finish(l, reason)
 	}
-	l.mu.Lock()
-	c := l.c
-	l.mu.Unlock()
-	if c != nil {
-		_ = c.Hangup()
-	}
-	m.finish(l, reason)
 }

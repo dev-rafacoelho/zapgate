@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 type Config struct {
@@ -20,6 +21,7 @@ type Config struct {
 	CallsEnabled  bool
 	CallsDir      string
 	CallKeepAudio bool
+	CallsMax      int // ligações simultâneas por instância
 	// Transcrição (API compatível com a da OpenAI); URL vazia = desligada.
 	TranscriptionURL      string
 	TranscriptionAPIKey   string
@@ -44,6 +46,9 @@ func Load() (*Config, error) {
 		TranscriptionAPIKey:   os.Getenv("TRANSCRIPTION_API_KEY"),
 		TranscriptionModel:    os.Getenv("TRANSCRIPTION_MODEL"),
 		TranscriptionLanguage: os.Getenv("TRANSCRIPTION_LANGUAGE"),
+	}
+	if c.CallsMax, _ = strconv.Atoi(os.Getenv("CALLS_MAX_PER_INSTANCE")); c.CallsMax < 1 {
+		c.CallsMax = 1
 	}
 	if c.CallsDir == "" {
 		c.CallsDir = filepath.Join(os.TempDir(), "zapgate-calls")

@@ -195,11 +195,12 @@ Desligadas por padrão. Usam o [`meowcaller`](third_party/meowcaller/UPSTREAM.md
 | `TRANSCRIPTION_MODEL` | `whisper-1` | Precisa aceitar `response_format=verbose_json` para os horários de cada fala. |
 | `TRANSCRIPTION_LANGUAGE` | `pt` | Idioma da conversa. |
 | `CALL_RECORDINGS_DIR` | pasta temporária | Onde o áudio é gravado. No container, sem volume, o áudio se perde num redeploy. |
+| `CALLS_MAX_PER_INSTANCE` | `1` | Ligações simultâneas por instância. Acima de 1 é experimental. |
 | `CALL_KEEP_AUDIO` | `false` | Por padrão o áudio é apagado depois que a transcrição é salva. |
 
 | Rota | Descrição |
 |---|---|
-| `POST /instances/{name}/calls` `{"to":"5511999999999"}` | Liga. Retorna `{id, state, ...}`. Uma ligação por instância (409 `call_busy`). |
+| `POST /instances/{name}/calls` `{"to":"5511999999999"}` | Liga. Retorna `{id, state, ...}`. Acima do limite por instância: 409 `call_busy`. |
 | `POST /instances/{name}/calls/{id}/answer` \| `reject` \| `hangup` | Atende, recusa ou desliga. |
 | `GET /instances/{name}/calls/{id}` | Estado da ligação e a transcrição (`[{speaker: agent\|contact, start, end, text}]`). |
 | `GET /instances/{name}/calls/{id}/audio` | WebSocket com o áudio ao vivo nos dois sentidos: mensagens binárias PCM s16le, mono, 16 kHz. Envie no ritmo real (ex: 60 ms = 1920 bytes); há no máximo 1 s de folga. Exige `X-Api-Key`, portanto o navegador deve passar pelo seu backend. |

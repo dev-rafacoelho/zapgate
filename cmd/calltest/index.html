@@ -12,7 +12,7 @@
 </head>
 <body>
 <h1>Teste de ligação</h1>
-<p>Use um número de teste e fones de ouvido.</p>
+<p>Use um número de teste e fones de ouvido. Aparelho: <b id="name"></b></p>
 
 <h2>1. Conectar o WhatsApp</h2>
 <p>Status: <b id="status">…</b></p>
@@ -31,9 +31,14 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const base = '/instances/teste';
+// ?instancia=amigo abre um segundo aparelho conectado em outra aba.
+const instance = new URLSearchParams(location.search).get('instancia') || 'teste';
+const base = '/instances/' + encodeURIComponent(instance);
 let callId = null, ws = null, audio = null, mic = null, playAt = 0, lastState = '';
 const seen = new Set();
+
+$('name').textContent = instance;
+document.title = 'Teste de ligação: ' + instance;
 
 const log = text => { $('log').textContent += new Date().toLocaleTimeString() + '  ' + text + '\n'; };
 
@@ -50,7 +55,7 @@ async function api(path, body, method) {
 $('connect').onclick = async () => {
   const webhookUrl = location.origin + '/webhook';
   try {
-    await api('/instances', { name: 'teste', webhookUrl });
+    await api('/instances', { name: instance, webhookUrl });
   } catch (e) {
     try { await api(base + '/connect', null, 'POST'); } catch (err) { log(err.message); }
   }
@@ -153,7 +158,7 @@ async function pollCall() {
   const events = await api('/events').catch(() => []);
   for (const evt of events || []) {
     const call = evt.data;
-    if (evt.event === 'call.incoming' && !seen.has(call.id) && !callId) {
+    if (evt.event === 'call.incoming' && call.instance === instance && !seen.has(call.id) && !callId) {
       seen.add(call.id);
       setCall(call.id);
       $('answer').hidden = $('reject').hidden = false;
