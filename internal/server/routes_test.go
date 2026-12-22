@@ -724,3 +724,16 @@ func TestHealthRoute(t *testing.T) {
 		t.Fatalf("bad health body: %s", body)
 	}
 }
+
+func (f *fakeManager) StartCall(_ context.Context, name, to string) (model.CallInfo, error) {
+	return model.CallInfo{ID: "c1", Instance: name, Peer: to}, nil
+}
+func (f *fakeManager) GetCall(context.Context, string, string) (model.CallInfo, error) {
+	return model.CallInfo{}, model.ErrNotFound
+}
+func (f *fakeManager) AnswerCall(context.Context, string, string) error { return model.ErrCallBusy }
+func (f *fakeManager) RejectCall(context.Context, string, string) error { return nil }
+func (f *fakeManager) HangupCall(context.Context, string, string) error { return nil }
+func (f *fakeManager) CallAudio(context.Context, string, string) (model.CallAudio, error) {
+	return nil, model.ErrNotFound
+}

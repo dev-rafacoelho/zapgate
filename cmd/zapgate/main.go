@@ -11,6 +11,7 @@ import (
 
 	sentryhttp "github.com/getsentry/sentry-go/http"
 
+	"github.com/zapprobr/zapgate/internal/call"
 	"github.com/zapprobr/zapgate/internal/config"
 	"github.com/zapprobr/zapgate/internal/server"
 	"github.com/zapprobr/zapgate/internal/store"
@@ -54,6 +55,19 @@ func main() {
 	if err != nil {
 		slog.Error("manager", "err", err)
 		os.Exit(1)
+	}
+	if cfg.CallsEnabled {
+		err := mgr.EnableCalls(wa.CallOptions{
+			Dir:       cfg.CallsDir,
+			KeepAudio: cfg.CallKeepAudio,
+			Transcriber: call.NewTranscriber(cfg.TranscriptionURL, cfg.TranscriptionAPIKey,
+				cfg.TranscriptionModel, cfg.TranscriptionLanguage),
+		})
+		if err != nil {
+			slog.Error("calls", "err", err)
+			os.Exit(1)
+		}
+		slog.Info("calls enabled", "transcription", cfg.TranscriptionURL != "")
 	}
 	mgr.BootReconnect(ctx)
 

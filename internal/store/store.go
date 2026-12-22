@@ -110,6 +110,9 @@ func (s *Store) DeleteInstance(ctx context.Context, name string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM media_keys WHERE instance=$1`, name); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `DELETE FROM calls WHERE instance=$1`, name); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM instances WHERE name=$1`, name); err != nil {
 		return err
 	}

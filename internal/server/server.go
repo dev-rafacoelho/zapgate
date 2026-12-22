@@ -54,6 +54,12 @@ type Manager interface {
 	CheckNumber(ctx context.Context, name, number string) (model.NumberCheck, error)
 	Groups(ctx context.Context, name string) ([]model.Group, error)
 	GroupInfo(ctx context.Context, name, jid string) (model.Group, error)
+	StartCall(ctx context.Context, name, to string) (model.CallInfo, error)
+	GetCall(ctx context.Context, name, id string) (model.CallInfo, error)
+	AnswerCall(ctx context.Context, name, id string) error
+	RejectCall(ctx context.Context, name, id string) error
+	HangupCall(ctx context.Context, name, id string) error
+	CallAudio(ctx context.Context, name, id string) (model.CallAudio, error)
 }
 
 type Deps struct {
@@ -114,6 +120,8 @@ func New(d Deps) *http.Server {
 				next.ServeHTTP(w, req)
 			})
 		})
+
+		callRoutes(r, d.Manager)
 
 		r.Post("/instances", func(w http.ResponseWriter, req *http.Request) {
 			var body struct {
@@ -648,6 +656,10 @@ func mapErr(w http.ResponseWriter, err error) {
 		writeErr(w, 409, "instance_already_exists", err.Error())
 	case errors.Is(err, model.ErrNotConnected):
 		writeErr(w, 409, "instance_not_connected", err.Error())
+	case errors.Is(err, model.ErrCallsDisabled):
+		writeErr(w, 409, "calls_disabled", err.Error())
+	case errors.Is(err, model.ErrCallBusy):
+		writeErr(w, 409, "call_busy", err.Error())
 	case errors.Is(err, model.ErrNoQR):
 		writeErr(w, 404, "no_qr_pending", err.Error())
 	case errors.Is(err, model.ErrAudioConversion):

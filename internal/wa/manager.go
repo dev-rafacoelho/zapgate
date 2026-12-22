@@ -12,6 +12,7 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
+	"github.com/purpshell/meowcaller"
 	"github.com/skip2/go-qrcode"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
@@ -37,6 +38,7 @@ type session struct {
 	name        string
 	webhookURL  string
 	client      *whatsmeow.Client
+	caller      *meowcaller.Client // nil = ligações desligadas
 	status      model.Status
 	qrCode      string
 	phone       string
@@ -79,6 +81,7 @@ type Manager struct {
 	// Debounce da auto-recuperação de app-state por instância (maybeAutoRecover).
 	recoverMu   sync.Mutex
 	lastRecover map[string]time.Time
+	calls       *callState // nil = ligações desligadas
 }
 
 // NewManager opens the whatsmeow sqlstore container on the given Postgres
@@ -166,7 +169,9 @@ func (m *Manager) connect(s *session, deviceJID string) {
 	client.AddEventHandler(func(raw any) { m.handleEvent(s, raw) })
 	s.mu.Lock()
 	s.client = client
+	s.caller = nil
 	s.mu.Unlock()
+	m.attachCalls(s, client)
 
 	if client.Store.ID == nil {
 		qrCtx, cancel := context.WithCancel(ctx)
@@ -370,6 +375,7 @@ func (m *Manager) Logout(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	m.endCall(name, "logout")
 	s.mu.RLock()
 	client, cancel := s.client, s.cancelQR
 	s.mu.RUnlock()
@@ -504,6 +510,7 @@ func (m *Manager) Connect(ctx context.Context, name string) error {
 	// Tear down any stale client left over from a previous connect attempt
 	// (mirrors Logout) so we don't leak the old whatsmeow client or race its
 	// event handler against the new session.
+	m.endCall(name, "reconnect")
 	s.mu.RLock()
 	oldClient, oldCancel := s.client, s.cancelQR
 	s.mu.RUnlock()
@@ -1256,6 +1263,7 @@ func (m *Manager) Shutdown() {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	for _, s := range m.sessions {
+		m.endCall(s.name, "shutdown")
 		s.mu.RLock()
 		client, cancel := s.client, s.cancelQR
 		s.mu.RUnlock()

@@ -183,6 +183,29 @@ curl -s http://localhost:8080/instances/cliente-abc/groups/123456789@g.us -H "X-
 # {"jid":"123456789@g.us","name":"Família","topic":"Grupo da família","owner":"5511999999999@s.whatsapp.net","created":1751545200,"participants":[{"jid":"5511999999999@s.whatsapp.net","isAdmin":true,"isSuperAdmin":false}]}
 ```
 
+## Ligações (experimental)
+
+Desligadas por padrão. Usam o [`meowcaller`](third_party/meowcaller/UPSTREAM.md), um projeto de pesquisa sem vínculo com a Meta; teste apenas com números dedicados. A conversa é gravada e transcrita: avise a outra pessoa antes.
+
+| Variável | Default | Descrição |
+|---|---|---|
+| `CALLS_ENABLED` | `false` | `true` habilita as rotas de ligação. |
+| `TRANSCRIPTION_URL` | vazio | Base de uma API compatível com a da OpenAI (ex: `https://api.openai.com/v1`). Vazio = sem transcrição. O áudio é enviado para esse serviço. |
+| `TRANSCRIPTION_API_KEY` | vazio | Chave do serviço. |
+| `TRANSCRIPTION_MODEL` | `whisper-1` | Precisa aceitar `response_format=verbose_json` para os horários de cada fala. |
+| `TRANSCRIPTION_LANGUAGE` | `pt` | Idioma da conversa. |
+| `CALL_RECORDINGS_DIR` | pasta temporária | Onde o áudio é gravado. No container, sem volume, o áudio se perde num redeploy. |
+| `CALL_KEEP_AUDIO` | `false` | Por padrão o áudio é apagado depois que a transcrição é salva. |
+
+| Rota | Descrição |
+|---|---|
+| `POST /instances/{name}/calls` `{"to":"5511999999999"}` | Liga. Retorna `{id, state, ...}`. Uma ligação por instância (409 `call_busy`). |
+| `POST /instances/{name}/calls/{id}/answer` \| `reject` \| `hangup` | Atende, recusa ou desliga. |
+| `GET /instances/{name}/calls/{id}` | Estado da ligação e a transcrição (`[{speaker: agent\|contact, start, end, text}]`). |
+| `GET /instances/{name}/calls/{id}/audio` | WebSocket com o áudio ao vivo nos dois sentidos: mensagens binárias PCM s16le, mono, 16 kHz. Envie no ritmo real (ex: 60 ms = 1920 bytes); há no máximo 1 s de folga. Exige `X-Api-Key`, portanto o navegador deve passar pelo seu backend. |
+
+Webhooks: `call.incoming`, `call.answered`, `call.ended`, `call.transcript`.
+
 ## Webhooks (gateway → backend ZapPro)
 
 O gateway faz `POST` na `webhookUrl` cadastrada da instância, com o header `X-Api-Key` (para o backend validar a origem) e um envelope único:
