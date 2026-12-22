@@ -206,6 +206,10 @@ Desligadas por padrão. Usam o [`meowcaller`](third_party/meowcaller/UPSTREAM.md
 
 Webhooks: `call.incoming`, `call.answered`, `call.ended`, `call.transcript`.
 
+### Testar uma ligação na sua máquina
+
+Precisa só de Go e Postgres instalados (sem Docker). Rode `./scripts/testar-ligacao.sh`, abra <http://127.0.0.1:8090>, gere o QR code, leia com um número de teste e ligue. Para transcrever, coloque `TRANSCRIPTION_URL` e `TRANSCRIPTION_API_KEY` no `.env`.
+
 ## Webhooks (gateway → backend ZapPro)
 
 O gateway faz `POST` na `webhookUrl` cadastrada da instância, com o header `X-Api-Key` (para o backend validar a origem) e um envelope único:
